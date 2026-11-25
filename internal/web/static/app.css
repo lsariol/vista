@@ -110,9 +110,12 @@ a:hover { text-decoration: underline; }
 
 .grid { display: grid; gap: 12px; margin-bottom: 12px; }
 .grid-kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-.grid-2-1 { grid-template-columns: 1.7fr 1fr; }
-.grid-1-1 { grid-template-columns: 1fr 1fr; }
-.grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.grid-2-1 { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
+@media (max-width: 1180px) { .grid-2-1 { grid-template-columns: minmax(0, 1fr); } }
+/* Rows of cards wrap, and a card left alone on its row takes the whole row. */
+.grid-1-1, .grid-3 { display: flex; flex-wrap: wrap; }
+.grid-1-1 > * { flex: 1 1 440px; }
+.grid-3 > * { flex: 1 1 340px; }
 .span-all { grid-column: 1 / -1; }
 
 /* KPI tiles */
@@ -280,7 +283,6 @@ a:hover { text-decoration: underline; }
 /* Responsive */
 @media (max-width: 1280px) {
   .grid-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .grid-3 { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 900px) {
   :root { --navw: 58px; }
@@ -289,7 +291,8 @@ a:hover { text-decoration: underline; }
   .brand-name, .nav-label, .side-end { display: none; }
   .nav a { justify-content: center; padding: 10px 0; position: relative; }
   .nav-count { position: absolute; top: 2px; right: 2px; min-width: 14px; padding: 0 4px; }
-  .grid-2-1, .grid-1-1, .grid-3 { grid-template-columns: 1fr; }
+  .grid-2-1 { grid-template-columns: 1fr; }
+  .grid-1-1 > *, .grid-3 > * { flex-basis: 100%; }
   .event { grid-template-columns: 1fr; gap: 4px; }
   .event-src { text-align: left; }
   .log-line { grid-template-columns: 1fr; gap: 2px; }
@@ -438,3 +441,7 @@ a:hover { text-decoration: underline; }
 .mini-bar > span { display: block; height: 100%; background: var(--blue); margin-left: auto; }
 .source-row { align-items: flex-start; }
 .source-row .chips { margin-top: 8px; }
+/* Below 1400px the container table drops its image column, which each project's panel also shows. */
+@media (max-width: 1400px) {
+  .table.containers th:nth-child(4), .table.containers td:nth-child(4) { display: none; }
+}
