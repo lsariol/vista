@@ -21,6 +21,7 @@ Vista is easier to work in: it keeps what you're doing through refreshes, opens 
 - The Sources page shows when each source last answered, not its slowest answer's time.
 - A project's resource charts say when nothing was measured instead of drawing empty axes, and small values get readable steps.
 - Cards fill their rows at every width, and the container table fits narrower screens.
+- A link to the Overview, Projects, Spark or Sources page with a range, such as `#/spark?range=7d`, shows that range; before, the range picker showed it while the page showed the previous one.
 - `vista health` works when `VISTA_ADDR` names a host, such as `127.0.0.1:3010`, and the server warns at startup when Lighthouse isn't connected, as it does for Sonar and Blackbox.
 
 ## v0.1.1 (2026-11-19)
