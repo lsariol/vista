@@ -4,16 +4,18 @@ Vista is a private, read-only dashboard for Spark, the server Mobasity's project
 
 ## Features
 
-- See what needs attention first: projects that are down or degraded, the server's own conditions such as a filling disk, failed deploys, projects whose deploys keep failing, log gaps and sources that stopped answering.
-- Follow Spark apart from the projects: its state and conditions, CPU, memory, swap, load, disk and network over time, sparkdb's connections and database sizes, disk use per project, traffic per site, and the state of the services every project relies on.
+- See what needs attention first, in a banner and the browser tab's title: projects that are down or degraded, the server's own conditions such as a filling disk, failed deploys, projects whose deploys keep failing, log gaps and sources that stopped answering.
+- Follow Spark apart from the projects: its state and conditions, CPU, memory, swap, load, disk and network over time, sparkdb's connections and database sizes, disk use per project, traffic per site with its trend, log volume per service, and the state of the services every project relies on.
 - See every container with its state, health, restarts, CPU, memory against its limit, and network and disk traffic.
-- Check every project's state and since when, version, outside checks, response time, 30- and 90-day uptime with coverage, daily history, resource use over time, storage, error counts and the counters and checks the app itself reports.
+- Open any project in a panel with its own address, starting with what's wrong: failing checks, stopped or unhealthy containers, failing deploys and error lines.
+- Sort and filter projects by state, how long they've been in it, version, last deploy, response time, uptime and errors.
+- Check each project's outside checks, 30- and 90-day uptime with coverage, daily history, resource use over time, storage, error counts, and the counters and checks the app itself reports.
 - Read deploys, health changes and log gaps on one timeline, with error and warning counts per hour, filtered by project, and open each deploy's steps and the output of the one that failed.
 - See each project's deploy state, the version it runs and its releases.
 - See error counts per project, repeated errors grouped together, and the newest error lines.
-- Search the logs every container wrote, open a line's fields, and read the lines around it.
+- Search the logs every container wrote, see warnings and errors charted over the range, open a line's fields, and read the lines around it. Press / to search from any page.
 - Review availability, every incident in the last 30 days with when it began and ended and, for slow outside checks, where the slowest answer's time went, and the days each project was down or degraded.
-- See where each piece of information comes from and how fresh it is. A source that can't be read is shown as unknown, never as zero or healthy.
+- See where each piece of information comes from, its version and how fresh it is. Pages refresh every 30 seconds, but never while you're typing or reading something you opened. A source that can't be read is shown as unknown, never as zero or healthy.
 
 Vista collects and judges nothing itself: it shows what other services report. It reads [Sonar](https://github.com/lsariol/sonar) for states, uptime, the server, containers and the apps' reports, [Blackbox](https://github.com/lsariol/blackbox) for logs and error counts, and [Lighthouse](https://github.com/lsariol/lighthouse) for deploys and releases, through their read-only APIs, and only while a page is open. Without Lighthouse, it shows the container swaps Sonar saw instead. It has no controls: it can't deploy, restart, change settings or read secrets.
 
