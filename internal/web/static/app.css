@@ -411,3 +411,13 @@ a:hover { text-decoration: underline; }
 .banner-link { flex: none; font-weight: 600; white-space: nowrap; }
 @media (max-width: 560px) { .banner { flex-wrap: wrap; } }
 .table.projects .name-cell .cov { font-weight: 400; }
+
+/* Project panel */
+.summary .list-row { border-bottom: 0; padding-bottom: 6px; }
+.quick-links { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; }
+.quick-links .btn { display: inline-flex; align-items: center; gap: 6px; color: #d9e6f7; }
+.quick-links .btn:hover { text-decoration: none; }
+.problems { border-color: #5a2a36; background: #170d14; }
+.strip-axis { display: flex; justify-content: space-between; margin-top: 4px; color: var(--muted); font-size: 10.5px; }
+.kv-trend { display: inline-flex; align-items: center; gap: 10px; }
+.kv-trend .spark-area { width: 90px; height: 22px; margin: 0; }

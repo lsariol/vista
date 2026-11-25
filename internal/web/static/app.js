@@ -1083,10 +1083,21 @@
     const releasesHost = h('div', { class: 'section' });
     const days = p.days.filter((d) => d.state !== 'no_data');
     const downDays = p.days.filter((d) => d.down_minutes > 0).length;
+    const range = rangeLabel(state.range).toLowerCase();
     content.replaceChildren(
-      h('div', { class: 'card' },
-        h('div', { class: 'list-row' }, h('div', null, projectBadge(p), h('small', null, p.infrastructure ? 'Infrastructure' : 'App', ' · monitored by ', p.monitoring)),
-          h('span', { class: 'pill mono' }, p.version || 'version unknown'))),
+      h('div', { class: 'card summary' },
+        h('div', { class: 'list-row' },
+          h('div', null, projectBadge(p),
+            p.state_since ? h('span', { class: 'muted', title: `Since ${fmtFull(p.state_since)}` }, ` for ${p.state_since_exact ? '' : 'over '}${fmtFor(p.state_since)}`) : null,
+            h('small', null, p.infrastructure ? 'Infrastructure' : 'App', ' · monitored by ', p.monitoring)),
+          h('span', { class: 'pill mono' }, p.version || 'version unknown')),
+        h('div', { class: 'quick-links' },
+          h('a', { class: 'btn', href: hashFor('logs', { project: name, range: '24h' }) }, icon('logs', 15), 'Logs'),
+          h('a', { class: 'btn', href: hashFor('logs', { project: name, level: 'error', range: '24h' }) }, icon('errors', 15), 'Errors'),
+          h('a', { class: 'btn', href: hashFor('activity', { project: name }) }, icon('pulse', 15), 'Activity'))),
+      problemsSection(p, o.containers),
+      section('Containers', containerList(o.containers, name)),
+      section(`Resources, ${range}`, usageHost),
       section('Availability',
         h('div', { class: 'card' },
           kv('Uptime, 30 days', `${fmtUptime(p.uptime_30d)} (${Math.round(p.uptime_30d.coverage_pct)}% observed)`),
@@ -1094,7 +1105,9 @@
           kv('Response time', isNum(p.response_ms) ? `${p.response_ms} ms, last hour`
             : p.monitoring === 'outside check' ? 'No successful check in the last hour' : 'No outside check'),
           kv('Days with downtime', `${downDays} of the ${days.length} observed`)),
-        h('div', { class: 'section' }, dayStrip(p.days, true), h('div', { class: 'note' }, `The last ${p.days.length} UTC days. Hover a day for its minutes.`))),
+        h('div', { class: 'section' }, dayStrip(p.days, true),
+          p.days.length ? h('div', { class: 'strip-axis' }, h('span', null, p.days[0].date), h('span', null, 'Today (UTC)')) : null,
+          h('div', { class: 'note' }, 'Hover a day for its minutes down and degraded.'))),
       section('Deploys', h('div', { class: 'card' },
         p.lighthouse
           ? [kv('Lighthouse', lhBadge(p.lighthouse.state)),
@@ -1114,18 +1127,14 @@
             c.consecutive_failures ? ` · ${plural(c.consecutive_failures, 'failure', 'failures')} in a row` : ''),
           c.last_error ? h('small', { class: 't-down' }, c.last_error) : null),
         badge(c.state === 'operational' ? 'healthy' : c.state))))) : null,
-      section('Containers', containerList(o.containers, name)),
-      section(`Resources, ${rangeLabel(state.range).toLowerCase()}`, usageHost),
       storageSection(p),
       p.traffic && p.traffic.length ? section(`Traffic, ${rangeLabel(o.traffic_range).toLowerCase()}`, h('div', { class: 'card' }, p.traffic.map((t) =>
         kv(t.host, `${fmtCount(t.requests)} requests, ${fmtCount(t.errors_5xx)} server errors, ${fmtBytes(t.bytes)} sent`)))) : null,
-      section(`Errors, ${rangeLabel(state.range).toLowerCase()}`,
+      section(`Errors, ${range}`,
         p.errors ? h('div', { class: 'card' }, kv('Error lines', h('span', { class: p.errors.error ? 'red' : '' }, fmtCount(p.errors.error))), kv('Warnings', fmtCount(p.errors.warn))) : null,
+        h('div', { class: 'eyebrow section-gap' }, 'Newest error lines, 24 hours'),
         errorsHost),
       appSection(p),
-      h('div', { class: 'log-actions' },
-        h('a', { href: hashFor('logs', { project: name, range: '24h' }) }, 'Open its logs'),
-        h('a', { href: hashFor('activity', { project: name }) }, 'Its activity')),
       h('p', { class: 'note' }, 'Read-only. Events close together are leads to investigate, not proof of cause.'),
     );
     loadReleases(name, releasesHost);
@@ -1139,6 +1148,41 @@
     } catch (err) {
       errorsHost.replaceChildren(h('div', { class: 'card muted' }, err.message));
     }
+  }
+
+  // problemsSection lists what the sources report as wrong with a project:
+  // failing checks, stopped or unhealthy containers, failing deploys.
+  function problemsSection(p, containers) {
+    const items = [];
+    for (const c of p.checks || []) {
+      if (c.state === 'operational') continue;
+      items.push([c.state === 'down' ? 'down' : 'degraded', `Outside check of ${c.url} is ${c.state}`,
+        [c.last_status ? `HTTP ${c.last_status}` : 'no answer', c.last_error, c.consecutive_failures ? `${plural(c.consecutive_failures, 'failure', 'failures')} in a row` : '',
+          c.last_at ? `checked ${ago(c.last_at)}` : ''].filter(Boolean).join(' · ')]);
+    }
+    for (const c of (containers || []).filter((x) => x.project === p.name)) {
+      if (c.state !== 'running') {
+        const said = { exited: 'has exited', dead: 'is dead', restarting: 'keeps restarting', paused: 'is paused', created: "hasn't started", removing: 'is being removed' }[c.state];
+        items.push([c.state === 'restarting' ? 'degraded' : 'down', `Container ${c.name || c.service} ${said || "isn't running"}`,
+          [`exit code ${c.exit_code}`, c.finished_at ? `stopped ${ago(c.finished_at)}` : '', c.restart_count ? plural(c.restart_count, 'restart', 'restarts') : ''].filter(Boolean).join(' · ')]);
+      } else if (c.health === 'unhealthy' || c.health === 'starting') {
+        items.push([c.health === 'unhealthy' ? 'down' : 'degraded', `Container ${c.name || c.service} is ${c.health}`,
+          c.restart_count ? plural(c.restart_count, 'restart', 'restarts') : 'Its Docker healthcheck is failing or hasn\'t passed yet.']);
+      }
+    }
+    const lh = p.lighthouse;
+    if (lh && (lh.state === 'failing' || lh.state === 'broken')) {
+      items.push(['degraded', lh.state === 'broken' ? 'Lighthouse reports it broken' : 'Its deploys are failing',
+        [lh.last_error, lh.last_error_at ? ago(lh.last_error_at) : ''].filter(Boolean).join(' · ')]);
+    }
+    if (!items.length && (p.state === 'healthy' || p.state === 'updating')) return null;
+    return section('What\'s wrong', h('div', { class: 'card problems' },
+      items.length ? items.map(([level, title, detail]) => h('div', { class: 'attn' }, h('i', { class: `dot ${level}` }),
+        h('div', { class: 'attn-body' }, h('div', { class: 'attn-title' }, title), detail ? h('div', { class: 'attn-detail' }, detail) : null)))
+        : h('div', { class: 'muted' }, `Sonar reports it ${LABEL[p.state] ? LABEL[p.state].toLowerCase() : p.state}, but no check or container explains it here. The newest error lines below may.`),
+      p.errors && p.errors.error ? h('div', { class: 'attn' }, h('i', { class: 'dot warn' }),
+        h('div', { class: 'attn-body' }, h('div', { class: 'attn-title' }, `${plural(p.errors.error, 'error line', 'error lines')} in the ${rangeLabel(state.range).toLowerCase()}`),
+          h('div', { class: 'attn-detail' }, 'From Blackbox; the newest are under Errors.'))) : null));
   }
 
   function containerList(containers, project) {
@@ -1176,7 +1220,8 @@
     const a = p.app;
     if (!a) return section('Usage', h('div', { class: 'card muted' }, `Not instrumented: ${p.name} doesn't serve a report.`));
     return section('Usage, 30 days', h('div', { class: 'card' },
-      a.counters.map((c) => kv(c.name.replace(/_/g, ' '), fmtCount(c.total))),
+      a.counters.map((c) => kv(c.name.replace(/_/g, ' '), h('span', { class: 'kv-trend' },
+        c.days && c.days.length > 1 ? sparkArea(c.days.map((d) => d.total), COLORS.cpu) : null, fmtCount(c.total)))),
       a.checks.map((c) => kv(c.name.replace(/_/g, ' '), badge(c.ok ? 'healthy' : 'down', c.ok ? 'OK' : c.message))),
       a.reporters.filter((r) => r.error).map((r) => kv(`Report from ${r.container}`, h('span', { class: 't-down' }, r.error))),
       !a.counters.length && !a.checks.length ? h('div', { class: 'muted' }, 'Its report has no counters or checks.') : null));
@@ -1190,13 +1235,19 @@
       const series = (fn) => u.services.map((sv, i) => ({ name: sv.service, color: palette[i % palette.length], points: sv.points.map((p) => ({ t: Date.parse(p.t), v: fn(p) })) }));
       const cpu = series((p) => (p.cpu_cores ? p.cpu_cores.avg * 100 : null));
       const mem = series((p) => (p.memory_bytes ? p.memory_bytes.avg : null));
-      const top = (ss) => niceMax(Math.max(0, ...ss.flatMap((x) => x.points.map((p) => p.v || 0))) * 1.15);
+      const peak = (ss) => Math.max(0, ...ss.flatMap((x) => x.points.map((p) => p.v || 0)));
+      if (!peak(cpu) && !peak(mem)) {
+        host.replaceChildren(h('div', { class: 'card muted' }, "No CPU or memory use in this range: its containers weren't running, or Sonar couldn't measure them."));
+        return;
+      }
+      const cpuTop = niceMax(Math.max(peak(cpu) * 1.15, 0.1)), memTop = niceMax(Math.max(peak(mem) * 1.15, 1 << 20));
       const opts = { height: 130, from: Date.parse(u.from), to: Date.parse(u.to) };
+      const cpuAxis = (v) => fmtPct(v, cpuTop < 1 ? 2 : cpuTop < 10 ? 1 : 0);
       host.replaceChildren(h('div', { class: 'card' },
         h('div', { class: 'eyebrow' }, 'CPU, share of one core'),
-        lineChart({ ...opts, series: cpu, yMax: top(cpu), label: `${name} CPU`, axis: (v) => `${Math.round(v)}%`, tipFmt: (v) => fmtPct(v, 1) }),
+        lineChart({ ...opts, series: cpu, yMax: cpuTop, label: `${name} CPU`, axis: cpuAxis, tipFmt: (v) => fmtPct(v, cpuTop < 1 ? 2 : 1) }),
         h('div', { class: 'eyebrow' }, 'Memory'),
-        lineChart({ ...opts, series: mem, yMax: top(mem), label: `${name} memory`, axis: fmtBytes, tipFmt: fmtBytes }),
+        lineChart({ ...opts, series: mem, yMax: memTop, label: `${name} memory`, axis: fmtBytes, tipFmt: fmtBytes }),
         h('div', { class: 'legend' }, cpu.map((x) => h('span', null, h('i', { style: { background: x.color } }), x.name)))));
     } catch (err) {
       host.replaceChildren(h('div', { class: 'card muted' }, err.message));
