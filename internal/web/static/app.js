@@ -796,7 +796,8 @@
 
     const tiles = h('div', { class: 'grid grid-kpis' },
       tile('Spark health', 'pulse', h('span', { class: `t-${o.spark.state}` }, h('i', { class: `dot lg ${o.spark.state}` }), ' ', LABEL[o.spark.state]),
-        o.spark.state !== 'unknown' && n ? `Uptime: ${fmtDuration(n.uptime_seconds)}` : (o.spark.reasons[0] || ''), null, '#/spark'),
+        o.spark.state !== 'unknown' && n ? h('span', { title: `Up ${fmtDuration(n.uptime_seconds)}` }, `Up ${n.uptime_seconds >= 86400
+          ? `${Math.floor(n.uptime_seconds / 86400)} d ${Math.floor((n.uptime_seconds % 86400) / 3600)} h` : fmtDuration(n.uptime_seconds)}`) : (o.spark.reasons[0] || ''), null, '#/spark'),
       tile('Containers', 'box', ctrs ? `${running} / ${ctrs.length}` : '—', ctrs ? 'Running' : 'Sonar can\'t be read',
         ctrs && ctrs.length ? h('div', { class: 'progress' }, h('span', { style: { width: `${running / ctrs.length * 100}%`, background: 'var(--green)' } })) : null),
       tile('CPU usage', 'cpu', n ? fmtPct(n.cpu_pct) : '—', n && cores && isNum(n.cpu_pct) ? `(${(n.cpu_pct / 100 * cores).toFixed(1)} / ${cores} cores)` : '',
