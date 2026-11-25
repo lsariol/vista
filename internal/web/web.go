@@ -233,7 +233,10 @@ func appsStatus(apps *source.SonarApps) source.Status {
 		st.Detail = "No application serves a report yet."
 	default:
 		st.State = source.OK
-		st.Detail = fmt.Sprintf("%d applications report through Sonar.", len(apps.Projects))
+		st.Detail = "1 application reports through Sonar."
+		if n := len(apps.Projects); n > 1 {
+			st.Detail = fmt.Sprintf("%d applications report through Sonar.", n)
+		}
 	}
 	return st
 }

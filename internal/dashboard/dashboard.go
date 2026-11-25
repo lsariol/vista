@@ -718,7 +718,8 @@ func buildAttention(in Inputs, o Overview) []Attention {
 	return out
 }
 
-// mergeSources keeps one status per source: the worst of its caches.
+// mergeSources keeps one status per source: the worst of its caches, and of
+// equally bad ones the most recently checked.
 func mergeSources(all []source.Status) []source.Status {
 	rank := map[source.State]int{source.Unavailable: 0, source.Stale: 1, source.NotConnected: 2, source.OK: 3}
 	byID := map[string]source.Status{}
@@ -730,7 +731,7 @@ func mergeSources(all []source.Status) []source.Status {
 			byID[s.ID] = s
 			continue
 		}
-		if rank[s.State] < rank[cur.State] {
+		if rank[s.State] < rank[cur.State] || rank[s.State] == rank[cur.State] && later(s.CheckedAt, cur.CheckedAt) {
 			byID[s.ID] = s
 		}
 	}
@@ -739,6 +740,11 @@ func mergeSources(all []source.Status) []source.Status {
 		out = append(out, byID[id])
 	}
 	return out
+}
+
+// later reports whether a is after b; a missing time is never later.
+func later(a, b *time.Time) bool {
+	return a != nil && (b == nil || a.After(*b))
 }
 
 func versionChange(from, to *string) string {

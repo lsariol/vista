@@ -221,19 +221,70 @@
       else a.removeAttribute('aria-current');
     });
     $('#range').value = ['1h', '24h', '7d', '30d'].includes(params.get('range')) ? params.get('range') : state.range;
-    document.title = page.id === 'overview' ? 'Vista' : `${page.label} · Vista`;
+    state.pageTitle = page.id === 'overview' ? 'Vista' : `${page.label} · Vista`;
+    setTitle();
     const target = $('#page');
-    if (!quiet) target.replaceChildren(h('div', { class: 'loading' }, 'Loading…'));
+    if (!quiet) target.replaceChildren(skeleton());
+    $('#refresh').classList.add('busy');
     let nodes;
     try {
       nodes = await page.render({ params, arg, page });
+      if (token === state.token) setRefreshError(null);
     } catch (err) {
+      // A refresh that fails keeps the page it has, and says so.
+      if (quiet && token === state.token && target.querySelector('.heading')) {
+        $('#refresh').classList.remove('busy');
+        setRefreshError(err.message);
+        return;
+      }
       nodes = [heading(page), h('div', { class: 'error-box' }, err.message)];
     }
     if (token !== state.token) return; // a newer navigation won
+    $('#refresh').classList.remove('busy');
+    state.routedAt = Date.now();
+    const y = window.scrollY;
     target.replaceChildren(...[nodes].flat(Infinity).filter(Boolean));
-    if (page.id === 'projects' && arg) openProject(arg);
+    if (quiet) window.scrollTo(0, y);
+    const open = params.get('project') || (page.id === 'projects' ? arg : '');
+    if (open) openProject(open, { fromRoute: true });
     else if (!quiet) closeDrawer(false);
+  }
+
+  function setTitle() {
+    document.title = `${state.problems ? `(${state.problems}) ` : ''}${state.pageTitle || 'Vista'}`;
+  }
+
+  // setRefreshError marks the page as older than it should be, or clears the mark.
+  function setRefreshError(msg) {
+    const el = $('#updated');
+    el.classList.toggle('warn', !!msg);
+    if (msg) {
+      el.textContent = `Couldn't refresh · showing ${state.updatedText || 'older data'}`;
+      el.title = `${msg} Vista tries again in 30 seconds.`;
+    } else if (state.updatedText) {
+      el.textContent = `Updated ${state.updatedText}`;
+    }
+  }
+
+  // userBusy is true while someone is typing, choosing, selecting text or
+  // reading something they opened: a refresh then would undo it.
+  function userBusy() {
+    const page = $('#page');
+    const a = document.activeElement;
+    if (a && page.contains(a) && a.matches('input, select, textarea')) return true;
+    if (page.querySelector('.log-more:not([hidden]), .steps:not([hidden])')) return true;
+    const sel = window.getSelection();
+    return !!(sel && !sel.isCollapsed && page.contains(sel.anchorNode));
+  }
+
+  // skeleton is the page's shape while its first answer loads.
+  function skeleton() {
+    const box = (cls) => h('div', { class: `skel ${cls}` });
+    return h('div', { class: 'skeleton', 'aria-busy': 'true', 'aria-label': 'Loading' },
+      box('skel-title'), box('skel-sub'),
+      h('div', { class: 'grid grid-kpis' }, [1, 2, 3, 4, 5, 6].map(() => box('skel-tile'))),
+      h('div', { class: 'grid grid-2-1' }, box('skel-panel'), box('skel-panel')),
+      h('div', { class: 'grid grid-3' }, box('skel-panel short'), box('skel-panel short'), box('skel-panel short')));
   }
 
   function heading(page, extra) {
@@ -244,8 +295,9 @@
 
   function setUpdated(iso) {
     const el = $('#updated');
-    el.textContent = iso ? `Updated ${new Date(iso).toLocaleTimeString()}` : '';
-    el.title = iso ? fmtFull(iso) : '';
+    state.updatedText = iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+    el.textContent = iso ? `Updated ${state.updatedText}` : '';
+    el.title = iso ? `${fmtFull(iso)}. Vista refreshes every 30 seconds while you aren't typing or reading something you opened.` : '';
   }
 
   async function loadOverview() {
@@ -259,6 +311,8 @@
       count.textContent = String(serious);
       count.title = `${plural(serious, 'problem', 'problems')} need attention`;
     }
+    state.problems = serious;
+    setTitle();
     return o;
   }
 
@@ -897,7 +951,20 @@
         'Uptime leaves out time nobody observed; the share observed is shown under it.')];
   }
 
-  async function openProject(name) {
+  // setProjectParam puts the open project in the address, so it can be shared
+  // or reloaded, without re-rendering the page under it.
+  function setProjectParam(name) {
+    const { page, arg, params } = parseHash();
+    if (name) params.set('project', name);
+    else params.delete('project');
+    let base = location.hash ? location.hash.split('?')[0] : '#/overview';
+    if (page.id === 'projects' && arg) base = '#/projects';
+    const qs = params.toString();
+    history.replaceState(null, '', `${base}${qs ? `?${qs}` : ''}`);
+  }
+
+  async function openProject(name, { fromRoute = false } = {}) {
+    if (!fromRoute) setProjectParam(name);
     const back = $('#drawerBackdrop');
     $('#drawerName').textContent = name;
     const content = $('#drawerContent');
@@ -1057,9 +1124,7 @@
     const back = $('#drawerBackdrop');
     if (back.hidden) return;
     back.hidden = true;
-    if (updateHash && parseHash().page.id === 'projects' && parseHash().arg) {
-      history.replaceState(null, '', '#/projects');
-    }
+    if (updateHash) setProjectParam(null);
   }
 
   const section = (title, ...body) => h('section', { class: 'section' }, h('h3', null, title), body);
@@ -1458,6 +1523,9 @@
       }
     });
     $('#refresh').addEventListener('click', () => route({ quiet: true }));
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && Date.now() - (state.routedAt || 0) > 30000 && parseHash().page.auto && !userBusy()) route({ quiet: true });
+    });
     $('#search').addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return;
       const q = e.target.value.trim();
@@ -1465,10 +1533,16 @@
     });
     $('#drawerClose').addEventListener('click', () => closeDrawer());
     $('#drawerBackdrop').addEventListener('click', (e) => { if (e.target === e.currentTarget) closeDrawer(); });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeDrawer();
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.target.matches('input, select, textarea')) {
+        e.preventDefault();
+        $('#search').focus();
+      }
+    });
     window.addEventListener('hashchange', () => route());
     setInterval(() => {
-      if (document.visibilityState !== 'visible' || !$('#drawerBackdrop').hidden) return;
+      if (document.visibilityState !== 'visible' || !$('#drawerBackdrop').hidden || userBusy()) return;
       if (parseHash().page.auto) route({ quiet: true });
     }, 30000);
     fetch('/healthz').then((r) => r.json()).then((b) => { $('#version').textContent = `Version ${b.version}`; }).catch(() => {});

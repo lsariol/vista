@@ -364,3 +364,21 @@ a:hover { text-decoration: underline; }
   .kpi-ico { display: none; }
   .spark-area { width: 100%; }
 }
+
+/* Refreshing */
+#refresh { display: inline-flex; align-items: center; justify-content: center; }
+#refresh.busy svg { animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.updated.warn { color: var(--yellow); cursor: help; }
+.kbd { flex: none; padding: 0 6px; border: 1px solid #2b4059; border-radius: 4px; color: var(--muted); font: 11px var(--mono); line-height: 18px; }
+.search-box:focus-within .kbd { display: none; }
+
+/* Loading placeholders */
+.skel { border-radius: 8px; background: linear-gradient(90deg, #0f1c2e 0%, #15263c 50%, #0f1c2e 100%); background-size: 200% 100%; animation: shimmer 1.4s ease-in-out infinite; }
+.skel-title { width: 180px; height: 26px; margin-bottom: 8px; }
+.skel-sub { width: 320px; height: 12px; margin-bottom: 18px; }
+.skel-tile { height: 108px; }
+.skel-panel { height: 280px; }
+.skel-panel.short { height: 220px; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .skel, #refresh.busy svg { animation: none; } }
