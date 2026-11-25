@@ -221,7 +221,11 @@
       if (a.dataset.page === page.id) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
     });
-    $('#range').value = ['1h', '24h', '7d', '30d'].includes(params.get('range')) ? params.get('range') : state.range;
+    const linkedRange = ['1h', '24h', '7d', '30d'].includes(params.get('range')) ? params.get('range') : '';
+    // Activity and Logs keep their own range in the address; the other pages
+    // read state.range, so a linked range becomes it and the picker matches the data.
+    if (linkedRange && page.id !== 'activity' && page.id !== 'logs') state.range = linkedRange;
+    $('#range').value = linkedRange || state.range;
     state.pageTitle = page.id === 'overview' ? 'Vista' : `${page.label} · Vista`;
     setTitle();
     const target = $('#page');
