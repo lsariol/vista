@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -63,7 +64,7 @@ func BuildActivity(in ActivityInputs) Activity {
 	}
 	for _, d := range pickDeploys(in.Deploys, in.DeploysKnown, in.History) {
 		e := Event{At: d.Started, Project: d.Project, Source: d.Source, Version: d.To, DeployID: d.ID,
-			Link: "#/logs?project=" + d.Project + "&from=" + d.Started.Add(-5*time.Minute).Format(time.RFC3339) + "&to=" + d.Ended.Add(10*time.Minute).Format(time.RFC3339)}
+			Link: logsLink(d.Project, d.Started.Add(-5*time.Minute), d.Ended.Add(10*time.Minute))}
 		end := d.Ended
 		e.End = &end
 		if d.Outcome == "ok" {
@@ -90,7 +91,7 @@ func BuildActivity(in ActivityInputs) Activity {
 				end := sp.End
 				a.Events = append(a.Events, Event{At: sp.Start, End: &end, Kind: "state", Project: p.Project,
 					Title: p.Project + " " + sp.State, Detail: spanDetail(sp), Source: "Sonar",
-					Link: "#/logs?project=" + p.Project + "&from=" + sp.Start.Add(-5*time.Minute).Format(time.RFC3339) + "&to=" + sp.End.Add(5*time.Minute).Format(time.RFC3339)})
+					Link: logsLink(p.Project, sp.Start.Add(-5*time.Minute), sp.End.Add(5*time.Minute))})
 			}
 		}
 	}
@@ -117,6 +118,13 @@ func BuildActivity(in ActivityInputs) Activity {
 	}
 	sort.Strings(a.Projects)
 	return a
+}
+
+// logsLink is the Logs page for a project between two times, in UTC and
+// escaped, since a "+" in an offset would read back as a space.
+func logsLink(project string, from, to time.Time) string {
+	q := url.Values{"project": {project}, "from": {from.UTC().Format(time.RFC3339)}, "to": {to.UTC().Format(time.RFC3339)}}
+	return "#/logs?" + q.Encode()
 }
 
 // spanDetail says how long a span lasted and what wasn't up during it.

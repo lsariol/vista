@@ -368,3 +368,12 @@ func TestMergedSourceIsTheFreshestOfItsEqualCaches(t *testing.T) {
 		t.Errorf("a stale cache must still win over a fresh one: %+v", got[1])
 	}
 }
+
+func TestLogsLinkIsUTCAndEscaped(t *testing.T) {
+	plus2 := time.FixedZone("", 2*60*60)
+	got := logsLink("lys", time.Date(2026, 11, 18, 13, 0, 0, 0, plus2), time.Date(2026, 11, 18, 14, 0, 0, 0, plus2))
+	want := "#/logs?from=2026-11-18T11%3A00%3A00Z&project=lys&to=2026-11-18T12%3A00%3A00Z"
+	if got != want {
+		t.Errorf("logsLink = %q; want %q", got, want)
+	}
+}
