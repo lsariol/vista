@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.2.0 (2026-11-25)
+
+Vista is easier to work in: it keeps what you're doing through refreshes, opens each project with what's wrong, and sorts, filters and links everything.
+
+### Added
+
+- Each project's panel has its own address, so it can be shared or reloaded, and opens with how long the project has been in its state, links to its logs, errors and activity, and what's wrong: failing outside checks, stopped or unhealthy containers, failing deploys and error lines.
+- The Overview starts with a banner when a project is down or degraded, and the browser tab shows how many problems need attention, on every page.
+- The Projects table shows how long each project has been in its state and when Lighthouse last deployed it, filters by state with a count on each, and sorts by any column. The container, traffic and log tables sort too.
+- The Spark page shows each site's requests over the range, the share of server errors, and how many log lines Blackbox keeps for each service.
+- The Logs page charts warning and error lines over the chosen range, and marks each line's level.
+- The Sources page shows each source's version, which of Sonar's measurements work, and Blackbox's storage and lag.
+- Pressing / jumps to the log search. Pages show their shape while they load.
+
+### Fixed
+
+- A refresh no longer wipes what you're typing, closes a log line or deploy you opened, or loses your place on the page; while you're doing any of those it waits.
+- A refresh that fails keeps the page as it was and says when it was last updated, instead of replacing it with an error.
+- The Sources page shows when each source last answered, not its slowest answer's time.
+- A project's resource charts say when nothing was measured instead of drawing empty axes, and small values get readable steps.
+- Cards fill their rows at every width, and the container table fits narrower screens.
+
 ## v0.1.1 (2026-11-19)
 
 ### Added
