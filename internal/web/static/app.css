@@ -421,3 +421,20 @@ a:hover { text-decoration: underline; }
 .strip-axis { display: flex; justify-content: space-between; margin-top: 4px; color: var(--muted); font-size: 10.5px; }
 .kv-trend { display: inline-flex; align-items: center; gap: 10px; }
 .kv-trend .spark-area { width: 90px; height: 22px; margin: 0; }
+
+/* Log levels */
+.lvl { display: inline-block; min-width: 46px; padding: 0 5px; border-radius: 3px; font-size: 10.5px; font-weight: 650; line-height: 17px; text-align: center; }
+.lvl.lvl-error { background: #3b1520; }
+.lvl.lvl-warn { background: #3a2c10; }
+.lvl.lvl-info { background: #10263f; }
+.lvl.lvl-debug, .lvl.lvl-unknown { background: #18263a; }
+.log.row-error { box-shadow: inset 3px 0 0 var(--red); }
+.log.row-warn { box-shadow: inset 3px 0 0 var(--yellow); }
+
+/* Small trends in tables */
+.trend-cell { width: 160px; }
+.trend-cell .spark-area { width: 140px; height: 24px; margin: 0; }
+.mini-bar { height: 3px; margin-top: 4px; border-radius: 2px; background: #1d3149; overflow: hidden; }
+.mini-bar > span { display: block; height: 100%; background: var(--blue); margin-left: auto; }
+.source-row { align-items: flex-start; }
+.source-row .chips { margin-top: 8px; }

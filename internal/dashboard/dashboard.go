@@ -287,6 +287,7 @@ type Overview struct {
 	Disk         *source.DiskUseNow     `json:"disk"`
 	Traffic      []source.HostTraffic   `json:"traffic"` // nil when Sonar can't be read
 	TrafficRange string                 `json:"traffic_range"`
+	TrafficStep  int                    `json:"traffic_bucket_seconds"`
 	Errors       *Errors                `json:"errors"` // nil when Blackbox can't be read
 }
 
@@ -419,7 +420,7 @@ func BuildOverview(in Inputs) Overview {
 	}
 	o.TrafficRange = source.TrafficRange(in.Range)
 	if in.Traffic != nil {
-		o.Traffic = in.Traffic.Hosts
+		o.Traffic, o.TrafficStep = in.Traffic.Hosts, in.Traffic.BucketSeconds
 		if o.Traffic == nil {
 			o.Traffic = []source.HostTraffic{}
 		}
@@ -555,6 +556,9 @@ func buildContainers(p *source.SonarProjects) []Container {
 }
 
 // buildErrors is Blackbox's counts and repeated errors, nil without counts.
+// ErrorsFrom is Blackbox's counts for a range, without the repeated errors.
+func ErrorsFrom(counts *source.ErrorCounts) *Errors { return buildErrors(counts, nil) }
+
 func buildErrors(counts *source.ErrorCounts, groups *source.ErrorGroups) *Errors {
 	if counts == nil {
 		return nil

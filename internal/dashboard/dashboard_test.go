@@ -187,7 +187,7 @@ func TestDetailAttachesToEachProject(t *testing.T) {
 		}},
 		Disk:        &source.SonarDisk{Now: &source.DiskUseNow{Projects: []source.ProjectDiskUse{{Project: "lys", DataBytes: &data}}}},
 		Databases:   &source.SonarDatabases{Now: &source.DatabaseServer{Databases: []source.DatabaseNow{{Name: "lys_db", Project: str("lys")}, {Name: "AdminDB"}}}},
-		Traffic:     &source.SonarTraffic{Hosts: []source.HostTraffic{{Host: "lys.mobasity.com", Project: str("lys"), Requests: 9, Points: []source.TrafficPoint{{Requests: 9}}}}},
+		Traffic:     &source.SonarTraffic{BucketSeconds: 3600, Hosts: []source.HostTraffic{{Host: "lys.mobasity.com", Project: str("lys"), Requests: 9, Points: []source.TrafficPoint{{Requests: 9}}}}},
 		ErrorCounts: &source.ErrorCounts{Totals: []source.ErrorTotal{{Project: str("lys"), Errors: 4}}},
 	}
 	o := BuildOverview(in)
@@ -202,6 +202,9 @@ func TestDetailAttachesToEachProject(t *testing.T) {
 	}
 	if e := by["vault"].Errors; e == nil || e.Errors != 0 {
 		t.Errorf("a project without errors should count zero once Blackbox answers: %+v", e)
+	}
+	if o.TrafficStep != 3600 || len(o.Traffic) != 1 || len(o.Traffic[0].Points) != 1 {
+		t.Errorf("the Overview keeps each site's points and their step: %d, %+v", o.TrafficStep, o.Traffic)
 	}
 	if !by["vault"].Infrastructure || by["sonar"].Infrastructure {
 		t.Errorf("Sonar's group decides: vault %v, sonar %v", by["vault"].Infrastructure, by["sonar"].Infrastructure)

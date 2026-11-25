@@ -266,6 +266,21 @@ func TestLighthouseDeployAndReleases(t *testing.T) {
 	}
 }
 
+func TestErrorCounts(t *testing.T) {
+	h, _ := newTestHandler(t, true)
+	rec := get(h, "/api/v1/error-counts?range=24h")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"bucket":"hour"`) || !strings.Contains(rec.Body.String(), `"error":4`) {
+		t.Errorf("error counts: %d %s", rec.Code, rec.Body)
+	}
+	if rec := get(h, "/api/v1/error-counts?range=2d"); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad range: %d", rec.Code)
+	}
+	h, _ = newTestHandler(t, false)
+	if rec := get(h, "/api/v1/error-counts"); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"errors":null`) {
+		t.Errorf("without Blackbox: %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestIncidentsAndUsage(t *testing.T) {
 	h, seen := newTestHandler(t, true)
 	rec := get(h, "/api/v1/incidents")
