@@ -6,10 +6,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -99,7 +99,11 @@ func runServe(args []string) int {
 	for _, s := range []struct {
 		name      string
 		connected bool
-	}{{"sonar", cfg.SonarURL != "" && cfg.SonarToken != ""}, {"blackbox", cfg.BlackboxURL != "" && cfg.BlackboxToken != ""}} {
+	}{
+		{"sonar", cfg.SonarURL != "" && cfg.SonarToken != ""},
+		{"blackbox", cfg.BlackboxURL != "" && cfg.BlackboxToken != ""},
+		{"lighthouse", cfg.LighthouseURL != "" && cfg.LighthouseToken != ""},
+	} {
 		if !s.connected {
 			log.Warn("source not connected", "component", "source", "source", s.name)
 		}
@@ -135,8 +139,13 @@ func runServe(args []string) int {
 
 // runHealth asks the server in this container; the compose healthcheck runs it.
 func runHealth(args []string) int {
+	u, err := healthURL(addr())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "✗ health: %v\n", err)
+		return 1
+	}
 	client := http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Get("http://localhost:" + strings.TrimPrefix(addr(), ":") + "/healthz")
+	resp, err := client.Get(u)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "✗ health: %v\n", err)
 		return 1
@@ -147,6 +156,19 @@ func runHealth(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// healthURL is the health check's address on this machine for a listen
+// address: a wildcard or missing host is asked through localhost.
+func healthURL(listen string) (string, error) {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil || port == "" {
+		return "", fmt.Errorf("VISTA_ADDR is %q: give an address such as :3010 or 127.0.0.1:3010", listen)
+	}
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "localhost"
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/healthz", nil
 }
 
 // addr is the listen address, VISTA_ADDR or :3010.
