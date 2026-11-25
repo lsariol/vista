@@ -382,3 +382,32 @@ a:hover { text-decoration: underline; }
 .skel-panel.short { height: 220px; }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 @media (prefers-reduced-motion: reduce) { .skel, #refresh.busy svg { animation: none; } }
+
+/* Sortable headings */
+.table th.sortable { padding: 0; }
+.sort-btn { display: inline-flex; align-items: center; gap: 5px; width: 100%; padding: 7px 9px; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; white-space: nowrap; }
+.table th.num .sort-btn { justify-content: flex-end; }
+.sort-btn:hover { color: #fff; }
+.sort-arrow { font-size: 9px; color: #5d7590; }
+.sorted .sort-arrow { color: var(--blue); }
+
+/* State chips */
+.chip-filter { display: flex; flex-wrap: wrap; gap: 6px; }
+.fchip { display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 4px 11px; border: 1px solid #2b4059; border-radius: 16px; background: #0f1d30; color: var(--text-2); font-size: 12px; }
+.fchip:hover { border-color: #3284cb; }
+.fchip.on { border-color: #2f7fd8; background: #123a73; color: #fff; }
+.fchip-n { min-width: 18px; padding: 0 5px; border-radius: 9px; background: #1d3149; color: var(--text-2); font-size: 11px; text-align: center; }
+.fchip.on .fchip-n { background: #1d5bb0; color: #fff; }
+.filters .search-box { width: auto; flex: 1 1 240px; }
+
+/* Problem banner */
+.banner { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; padding: 10px 14px; border: 1px solid; border-left-width: 4px; border-radius: 8px; font-size: 13px; }
+.banner.down { border-color: #6a2433; border-left-color: var(--red); background: #1f0d15; }
+.banner.degraded { border-color: #5a4316; border-left-color: var(--yellow); background: #1d170a; }
+.banner-ico { display: inline-flex; flex: none; }
+.banner.down .banner-ico { color: var(--red); }
+.banner.degraded .banner-ico { color: var(--yellow); }
+.banner-body { flex: 1; min-width: 0; line-height: 1.5; }
+.banner-link { flex: none; font-weight: 600; white-space: nowrap; }
+@media (max-width: 560px) { .banner { flex-wrap: wrap; } }
+.table.projects .name-cell .cov { font-weight: 400; }

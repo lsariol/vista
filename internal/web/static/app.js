@@ -180,6 +180,7 @@
     containerFilter: '',
     containerStatus: 'all',
     topBy: 'cpu',
+    sorts: {},
     token: 0,
   };
 
@@ -355,6 +356,47 @@
     }
     return svg;
   }
+
+  // Sortable tables. A column with sort() can be ordered by clicking its
+  // heading: once in its natural direction, again reversed, a third time
+  // back to the page's own order.
+  const STATE_RANK = { down: 0, degraded: 1, unknown: 2, updating: 3, healthy: 4 };
+  function sortRows(id, rows, cols) {
+    const sort = state.sorts[id];
+    const col = sort && cols.find((c) => c.key === sort.key);
+    if (!col || !col.sort) return rows;
+    const dir = sort.dir === 'asc' ? 1 : -1;
+    return rows.slice().sort((a, b) => {
+      const x = col.sort(a), y = col.sort(b);
+      if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1; // unknowns last
+      return (typeof x === 'string' ? x.localeCompare(y) : x - y) * dir;
+    });
+  }
+  function sortHeader(id, cols, redraw) {
+    const sort = state.sorts[id] || {};
+    return h('tr', null, cols.map((c) => {
+      const cls = c.num ? 'num' : '';
+      if (!c.sort) return h('th', { class: cls, title: c.title }, c.label);
+      const active = sort.key === c.key;
+      const first = c.first || (c.num ? 'desc' : 'asc');
+      return h('th', { class: `${cls} sortable${active ? ' sorted' : ''}`, title: c.title, 'aria-sort': active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none' },
+        h('button', { type: 'button', class: 'sort-btn', onclick: () => {
+          if (!active) state.sorts[id] = { key: c.key, dir: first };
+          else if (sort.dir === first) state.sorts[id] = { key: c.key, dir: first === 'asc' ? 'desc' : 'asc' };
+          else delete state.sorts[id];
+          redraw();
+        } }, c.label, h('span', { class: 'sort-arrow', 'aria-hidden': 'true' }, active ? (sort.dir === 'asc' ? '▲' : '▼') : '↕')));
+    }));
+  }
+  // fmtFor is how long ago a moment was, without "ago": "14 min", "3 h", "6 days".
+  function fmtFor(iso) {
+    const sec = (Date.now() - Date.parse(iso)) / 1000;
+    if (!isNum(sec)) return '—';
+    if (sec < 5400) return `${Math.max(1, Math.round(sec / 60))} min`;
+    if (sec < 172800) return `${Math.round(sec / 3600)} h`;
+    return `${Math.round(sec / 86400)} days`;
+  }
+  const shortRange = (r) => ({ '1h': '1 h', '24h': '24 h', '7d': '7 d', '30d': '30 d' }[r] || r);
 
   function dayStrip(days, large) {
     if (!days || !days.length) return h('span', { class: 'muted' }, '—');
@@ -715,6 +757,7 @@
 
     return [
       heading(page, sourcesPill(o.sources)),
+      problemBanner(o.attention),
       tiles,
       h('div', { class: 'grid grid-2-1' },
         h('article', { class: 'card panel' }, panelHead('〽', 'System resource usage', h('span', { class: 'muted' }, rangeLabel(host.range))), hostChart(host, { height: 230 })),
@@ -759,41 +802,50 @@
   }
 
   function containersCard(ctrs, cores) {
-    const body = h('tbody');
+    const wrap = h('div', { class: 'scroll-x' });
     const count = h('span', { class: 'muted' });
+    const uptime = (c) => (c.state === 'running' && c.started_at ? Date.now() - Date.parse(c.started_at) : null);
+    const health = (c) => (c.state !== 'running' ? 0 : c.health === 'unhealthy' ? 1 : c.health === 'starting' ? 2 : 3);
+    const cols = [
+      { key: 'name', label: 'Name', sort: (c) => c.name || c.service, cell: (c) => h('td', { class: 'name-cell' }, c.name || c.service) },
+      { key: 'project', label: 'Project', sort: (c) => c.project, cell: (c) => h('td', { class: 'muted' }, c.project) },
+      { key: 'status', label: 'Status', sort: health, cell: (c) => h('td', null, containerBadge(c)) },
+      { key: 'image', label: 'Image', sort: (c) => c.image, cell: (c) => h('td', { class: 'mono muted clip', title: c.image }, c.image) },
+      { key: 'cpu', label: 'CPU', num: true, title: cores ? `Share of all ${cores} cores` : 'Share of one core', sort: (c) => cpuShare(c, cores),
+        cell: (c) => h('td', { class: 'num' }, fmtPct(cpuShare(c, cores), 1)) },
+      { key: 'memory', label: 'Memory', num: true, title: 'Used / limit', sort: (c) => c.usage.memory_bytes ?? null,
+        cell: (c) => h('td', { class: 'num' }, fmtBytes(c.usage.memory_bytes), c.memory_limit ? h('span', { class: 'muted' }, ` / ${fmtBytes(c.memory_limit)}`) : null) },
+      { key: 'net', label: 'Network', num: true, title: 'In / out', sort: netRate,
+        cell: (c) => h('td', { class: 'num' }, isNum(c.usage.net_rx_bytes_per_s) ? `${fmtBits(c.usage.net_rx_bytes_per_s)} / ${fmtBits(c.usage.net_tx_bytes_per_s)}` : '—') },
+      { key: 'disk', label: 'Disk I/O', num: true, title: 'Read / write', sort: (c) => (isNum(c.usage.blk_read_bytes_per_s) ? c.usage.blk_read_bytes_per_s + (c.usage.blk_write_bytes_per_s || 0) : null),
+        cell: (c) => h('td', { class: 'num' }, isNum(c.usage.blk_read_bytes_per_s) ? `${fmtRate(c.usage.blk_read_bytes_per_s)} / ${fmtRate(c.usage.blk_write_bytes_per_s)}` : '—') },
+      { key: 'restarts', label: 'Restarts', num: true, title: 'Since the container was created', sort: (c) => c.restart_count,
+        cell: (c) => h('td', { class: `num ${c.restart_count ? 'yellow' : ''}` }, String(c.restart_count)) },
+      { key: 'uptime', label: 'Uptime', num: true, sort: uptime,
+        cell: (c) => h('td', { class: 'num muted', title: c.started_at ? `Started ${fmtFull(c.started_at)}` : '' },
+          c.state === 'running' ? (c.started_at ? fmtFor(c.started_at) : '—') : (c.finished_at ? `stopped ${ago(c.finished_at)}` : 'stopped')) },
+    ];
     const draw = () => {
       const q = state.containerFilter.trim().toLowerCase();
-      const rows = (ctrs || []).filter((c) => `${c.name} ${c.project} ${c.image}`.toLowerCase().includes(q))
-        .filter((c) => state.containerStatus === 'all' || (state.containerStatus === 'running' ? c.state === 'running' && c.health !== 'unhealthy' : c.state !== 'running' || c.health === 'unhealthy'))
-        .sort((a, b) => (a.state === 'running') - (b.state === 'running') || (cpuShare(b, cores) || 0) - (cpuShare(a, cores) || 0));
+      let rows = (ctrs || []).filter((c) => `${c.name} ${c.project} ${c.image}`.toLowerCase().includes(q))
+        .filter((c) => state.containerStatus === 'all' || (state.containerStatus === 'running' ? health(c) === 3 : health(c) < 3));
+      // The page's own order: problems first, then the busiest.
+      rows = rows.sort((a, b) => health(a) - health(b) || (cpuShare(b, cores) || 0) - (cpuShare(a, cores) || 0));
+      rows = sortRows('containers', rows, cols);
       count.textContent = ctrs ? plural(rows.length, 'container', 'containers') : '';
-      body.replaceChildren(...(rows.length ? rows.map((c) => h('tr', { class: 'clickable', tabindex: 0, title: `Open ${c.project}`,
-        onclick: () => openProject(c.project), onkeydown: (e) => { if (e.key === 'Enter') openProject(c.project); } },
-      h('td', { class: 'name-cell' }, c.name || c.service),
-      h('td', { class: 'muted' }, c.project),
-      h('td', null, containerBadge(c)),
-      h('td', { class: 'mono muted clip', title: c.image }, c.image),
-      h('td', { class: 'num' }, fmtPct(cpuShare(c, cores), 1)),
-      h('td', { class: 'num' }, fmtBytes(c.usage.memory_bytes), c.memory_limit ? h('span', { class: 'muted' }, ` / ${fmtBytes(c.memory_limit)}`) : null),
-      h('td', { class: 'num' }, isNum(c.usage.net_rx_bytes_per_s) ? `${fmtBits(c.usage.net_rx_bytes_per_s)} / ${fmtBits(c.usage.net_tx_bytes_per_s)}` : '—'),
-      h('td', { class: 'num' }, isNum(c.usage.blk_read_bytes_per_s) ? `${fmtRate(c.usage.blk_read_bytes_per_s)} / ${fmtRate(c.usage.blk_write_bytes_per_s)}` : '—'),
-      h('td', { class: `num ${c.restart_count ? 'yellow' : ''}` }, String(c.restart_count)),
-      h('td', { class: 'num muted' }, c.state === 'running' ? (c.started_at ? ago(c.started_at).replace(' ago', '') : '—') : (c.finished_at ? `stopped ${ago(c.finished_at)}` : 'stopped'))))
-        : [h('tr', null, h('td', { colspan: 10, class: 'empty' }, ctrs ? 'No containers match.' : 'Sonar can\'t be read.'))]));
+      wrap.replaceChildren(h('table', { class: 'table containers' }, h('thead', null, sortHeader('containers', cols, draw)),
+        h('tbody', null, rows.length ? rows.map((c) => h('tr', { class: 'clickable', tabindex: 0, title: `Open ${c.project}`,
+          onclick: () => openProject(c.project), onkeydown: (e) => { if (e.key === 'Enter') openProject(c.project); } }, cols.map((col) => col.cell(c))))
+          : h('tr', null, h('td', { colspan: cols.length, class: 'empty' }, ctrs ? 'No containers match.' : 'Sonar can\'t be read.')))));
     };
     draw();
     const search = h('label', { class: 'search-box small-box' }, icon('search', 15),
       h('input', { type: 'search', placeholder: 'Search containers…', 'aria-label': 'Search containers', value: state.containerFilter,
         oninput: (e) => { state.containerFilter = e.target.value; draw(); } }));
     const status = h('select', { class: 'select', 'aria-label': 'Container status', onchange: (e) => { state.containerStatus = e.target.value; draw(); } },
-      [['all', 'All statuses'], ['running', 'Running'], ['problem', 'Stopped or unhealthy']].map(([v, l]) => h('option', { value: v, selected: v === state.containerStatus }, l)));
+      [['all', 'All statuses'], ['running', 'Running and healthy'], ['problem', 'Stopped or unhealthy']].map(([v, l]) => h('option', { value: v, selected: v === state.containerStatus }, l)));
     return h('article', { class: 'card panel grid' },
-      panelHead('◇', h('span', null, 'Containers ', count), h('div', { class: 'panel-tools' }, search, status)),
-      h('div', { class: 'scroll-x' }, h('table', { class: 'table containers' },
-        h('thead', null, h('tr', null, ['Name', 'Project', 'Status', 'Image'].map((t) => h('th', null, t)),
-          [['CPU', 'Share of all cores'], ['Memory', 'Used / limit'], ['Network', 'In / out'], ['Disk I/O', 'Read / write'], ['Restarts', 'Since the container was created'], ['Uptime', '']]
-            .map(([t, tip]) => h('th', { class: 'num', title: tip }, t)))),
-        body)));
+      panelHead('◇', h('span', null, 'Containers ', count), h('div', { class: 'panel-tools' }, search, status)), wrap);
   }
 
   function loadCard(n) {
@@ -849,16 +901,41 @@
 
   const rangeLabel = (r) => ({ '1h': 'Last hour', '24h': 'Last 24 hours', '7d': 'Last 7 days', '30d': 'Last 30 days' }[r] || r);
 
+  // attnTitle links an attention item: a project's opens its panel in place.
+  function attnTitle(a) {
+    if (a.project && a.link && a.link.startsWith('#/projects/')) {
+      return h('a', { href: hashFor(parseHash().page.id, { project: a.project }), onclick: (e) => { e.preventDefault(); openProject(a.project); } }, a.title);
+    }
+    return a.link ? h('a', { href: a.link }, a.title) : a.title;
+  }
+
+  function problemBanner(items) {
+    const serious = items.filter((a) => a.level === 'down' || a.level === 'degraded');
+    if (!serious.length) return null;
+    const worst = serious.some((a) => a.level === 'down') ? 'down' : 'degraded';
+    return h('div', { class: `banner ${worst}`, role: 'status' },
+      h('span', { class: 'banner-ico' }, icon('alert', 18)),
+      h('div', { class: 'banner-body' },
+        h('strong', null, `${plural(serious.length, 'problem needs', 'problems need')} attention: `),
+        serious.slice(0, 4).map((a, i) => [i ? ' · ' : '', attnTitle(a)]),
+        serious.length > 4 ? ` and ${serious.length - 4} more` : ''),
+      h('a', { class: 'banner-link', href: '#attention', onclick: (e) => {
+        e.preventDefault();
+        const el = document.getElementById('attention');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } }, 'Everything that needs attention'));
+  }
+
   function attentionPanel(items) {
     const body = items.length
       ? items.slice(0, 12).map((a) => h('div', { class: 'attn' },
         h('i', { class: `dot ${a.level}`, title: LABEL[a.level] || a.level }),
         h('div', { class: 'attn-body' },
-          h('div', { class: 'attn-title' }, a.link ? h('a', { href: a.link }, a.title) : a.title),
+          h('div', { class: 'attn-title' }, attnTitle(a)),
           a.detail ? h('div', { class: 'attn-detail' }, a.detail) : null),
         h('div', { class: 'attn-meta' }, a.source, a.at ? h('div', { title: fmtFull(a.at) }, ago(a.at)) : null)))
       : h('div', { class: 'all-clear' }, h('i', { class: 'dot healthy' }), 'Nothing needs attention. Every source is answering and every project is healthy.');
-    return h('article', { class: 'card panel' },
+    return h('article', { class: 'card panel', id: 'attention' },
       h('div', { class: 'panel-head' }, h('div', { class: 'panel-title' }, iconFor('♧'), 'Needs attention'),
         items.length > 12 ? h('span', { class: 'muted' }, `${items.length - 12} more`) : null),
       body);
@@ -890,65 +967,83 @@
     stopped: ['unknown', 'Stopped'], not_deployed: ['unknown', 'Not deployed yet'] };
   const lhBadge = (st) => badge(...(LH_STATE[st] || ['unknown', st]));
 
-  function projectsTable(projects, { title, compact, grouped, filter } = {}) {
-    let rows = projects;
-    if (filter) rows = rows.filter(filter);
-    const tr = (p) => h('tr', {
-      class: 'clickable', tabindex: 0, title: `Open ${p.name}`,
-      onclick: () => openProject(p.name),
-      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openProject(p.name); } },
-    },
-    h('td', { class: 'name-cell' }, p.name),
-    h('td', null, projectBadge(p)),
-    h('td', { class: 'mono' }, p.version || '—'),
-    compact ? null : h('td', { class: 'muted' }, p.monitoring),
-    h('td', { class: 'num' }, isNum(p.response_ms) ? `${p.response_ms} ms` : '—'),
-    h('td', { class: 'num' }, fmtUptime(p.uptime_30d), h('div', { class: 'cov' }, `${Math.round(p.uptime_30d.coverage_pct)}% observed`)),
-    compact ? null : h('td', { class: `num ${p.errors && p.errors.error ? 'red' : ''}`, title: p.errors ? `${p.errors.warn} warnings` : 'Blackbox can\'t be read' },
-      p.errors ? fmtCount(p.errors.error) : '—'),
-    h('td', null, dayStrip(p.days.slice(-30))));
-
-    const head = h('tr', null, h('th', null, 'Project'), h('th', null, 'Status'), h('th', null, 'Version'),
-      compact ? null : h('th', null, 'Monitoring'), h('th', { class: 'num' }, 'Response'), h('th', { class: 'num' }, 'Uptime 30d'),
-      compact ? null : h('th', { class: 'num', title: `Error lines, ${rangeLabel(state.range).toLowerCase()}` }, 'Errors'),
-      h('th', null, 'Last 30 days'));
-    const cols = compact ? 6 : 8;
-    let body;
-    if (!rows.length) {
-      body = [h('tr', null, h('td', { colspan: cols, class: 'empty' }, projects.length ? 'No projects match.' : 'No projects: Sonar can\'t be read.'))];
-    } else if (grouped) {
-      const apps = rows.filter((p) => !p.infrastructure), infra = rows.filter((p) => p.infrastructure);
-      body = [
-        apps.length ? h('tr', { class: 'group' }, h('td', { colspan: cols }, 'Apps')) : null, apps.map(tr),
-        infra.length ? h('tr', { class: 'group' }, h('td', { colspan: cols }, 'Infrastructure')) : null, infra.map(tr),
-      ];
-    } else {
-      body = rows.map(tr);
-    }
+  function projectsTable(projects, { title, grouped, filter, id = 'projects' } = {}) {
+    const cols = [
+      { key: 'name', label: 'Project', sort: (p) => p.name,
+        cell: (p) => h('td', { class: 'name-cell' }, p.name, h('div', { class: 'cov' }, p.monitoring)) },
+      { key: 'state', label: 'Status', first: 'asc', sort: (p) => STATE_RANK[p.state] ?? 2, cell: (p) => h('td', null, projectBadge(p)) },
+      { key: 'since', label: 'For', num: true, title: 'How long it has been in this state, as Sonar reports it',
+        sort: (p) => (p.state_since ? Date.now() - Date.parse(p.state_since) : null),
+        cell: (p) => h('td', { class: 'num', title: p.state_since ? `Since ${fmtFull(p.state_since)}${p.state_since_exact ? '' : ' at least: Sonar\'s history starts there'}` : 'Sonar doesn\'t say' },
+          p.state_since ? `${p.state_since_exact ? '' : '> '}${fmtFor(p.state_since)}` : '—') },
+      { key: 'version', label: 'Version', sort: (p) => p.version, cell: (p) => h('td', { class: 'mono' }, p.version || '—') },
+      { key: 'deploy', label: 'Deployed', num: true, title: 'Lighthouse\'s last successful deploy, or its state when it isn\'t deploying normally',
+        sort: (p) => (p.lighthouse && p.lighthouse.deployed_at ? Date.parse(p.lighthouse.deployed_at) : null),
+        cell: (p) => h('td', { class: 'num' }, !p.lighthouse ? h('span', { class: 'muted' }, '—')
+          : p.lighthouse.state === 'ok' ? h('span', { title: p.lighthouse.deployed_at ? fmtFull(p.lighthouse.deployed_at) : '' }, p.lighthouse.deployed_at ? ago(p.lighthouse.deployed_at) : '—')
+            : lhBadge(p.lighthouse.state)) },
+      { key: 'response', label: 'Response', num: true, first: 'desc', sort: (p) => p.response_ms ?? null,
+        cell: (p) => h('td', { class: 'num' }, isNum(p.response_ms) ? `${p.response_ms} ms` : '—') },
+      { key: 'uptime', label: 'Uptime 30 d', num: true, first: 'asc', sort: (p) => (p.uptime_30d ? p.uptime_30d.pct : null),
+        cell: (p) => h('td', { class: 'num' }, fmtUptime(p.uptime_30d), h('div', { class: 'cov' }, `${Math.round(p.uptime_30d.coverage_pct)}% observed`)) },
+      { key: 'errors', label: `Errors ${shortRange(state.range)}`, num: true, title: `Error lines in the ${rangeLabel(state.range).toLowerCase()}, from Blackbox`,
+        sort: (p) => (p.errors ? p.errors.error : null),
+        cell: (p) => h('td', { class: `num ${p.errors && p.errors.error ? 'red' : ''}`, title: p.errors ? `${fmtCount(p.errors.warn)} warnings` : 'Blackbox can\'t be read' },
+          p.errors ? fmtCount(p.errors.error) : '—') },
+      { key: 'days', label: 'Last 30 days', cell: (p) => h('td', null, dayStrip(p.days.slice(-30))) },
+    ];
+    const wrap = h('div', { class: 'scroll-x' });
+    const draw = () => {
+      const rows = filter ? projects.filter(filter) : projects;
+      const tr = (p) => h('tr', {
+        class: 'clickable', tabindex: 0, title: `Open ${p.name}`,
+        onclick: () => openProject(p.name),
+        onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openProject(p.name); } },
+      }, cols.map((c) => c.cell(p)));
+      let body;
+      if (!rows.length) {
+        body = [h('tr', null, h('td', { colspan: cols.length, class: 'empty' }, projects.length ? 'No projects match.' : 'No projects: Sonar can\'t be read.'))];
+      } else if (grouped) {
+        const apps = sortRows(id, rows.filter((p) => !p.infrastructure), cols), infra = sortRows(id, rows.filter((p) => p.infrastructure), cols);
+        body = [
+          apps.length ? h('tr', { class: 'group' }, h('td', { colspan: cols.length }, `Apps · ${apps.length}`)) : null, apps.map(tr),
+          infra.length ? h('tr', { class: 'group' }, h('td', { colspan: cols.length }, `Infrastructure · ${infra.length}`)) : null, infra.map(tr),
+        ];
+      } else {
+        body = sortRows(id, rows, cols).map(tr);
+      }
+      wrap.replaceChildren(h('table', { class: 'table projects' }, h('thead', null, sortHeader(id, cols, draw)), h('tbody', null, body)));
+    };
+    draw();
     return h('article', { class: 'card panel' },
-      title ? h('div', { class: 'panel-head' }, h('div', { class: 'panel-title' }, iconFor('◇'), title)) : null,
-      h('div', { class: 'scroll-x' }, h('table', { class: 'table' }, h('thead', null, head), h('tbody', null, body))));
+      title ? h('div', { class: 'panel-head' }, h('div', { class: 'panel-title' }, iconFor('◇'), title)) : null, wrap);
   }
 
   // ---------- Projects ----------
   async function renderProjects({ page }) {
     const o = await loadOverview();
     const tableHost = h('div');
+    const chipsHost = h('div', { class: 'chip-filter', role: 'group', 'aria-label': 'Show projects by state' });
     const draw = () => {
       const q = state.projectFilter.trim().toLowerCase();
       tableHost.replaceChildren(projectsTable(o.projects, {
         grouped: true,
         filter: (p) => p.name.toLowerCase().includes(q) && (state.projectStatus === 'all' || p.state === state.projectStatus),
       }));
+      const t = o.totals;
+      chipsHost.replaceChildren(...[['all', 'All', t.total], ['down', 'Down', t.down], ['degraded', 'Degraded', t.degraded],
+        ['updating', 'Updating', t.updating], ['unknown', 'Unknown', t.unknown], ['healthy', 'Healthy', t.healthy]]
+        .filter(([k, , n]) => k === 'all' || n || state.projectStatus === k)
+        .map(([k, label, n]) => h('button', { type: 'button', class: `fchip${state.projectStatus === k ? ' on' : ''}`, 'aria-pressed': String(state.projectStatus === k),
+          onclick: () => { state.projectStatus = k; draw(); } }, k === 'all' ? null : h('i', { class: `dot ${k}` }), label, h('span', { class: 'fchip-n' }, String(n)))));
     };
     draw();
-    const search = h('input', { class: 'input', type: 'search', placeholder: 'Filter projects…', 'aria-label': 'Filter projects', value: state.projectFilter,
-      oninput: (e) => { state.projectFilter = e.target.value; draw(); } });
-    const status = h('select', { class: 'select', 'aria-label': 'Status', onchange: (e) => { state.projectStatus = e.target.value; draw(); } },
-      ['all', 'healthy', 'updating', 'degraded', 'down', 'unknown'].map((v) => h('option', { value: v, selected: v === state.projectStatus }, v === 'all' ? 'All states' : LABEL[v])));
-    return [heading(page, sourcesPill(o.sources)), h('div', { class: 'filters' }, search, status), tableHost,
+    const search = h('label', { class: 'search-box' }, icon('search', 15),
+      h('input', { type: 'search', placeholder: 'Filter projects by name', 'aria-label': 'Filter projects', value: state.projectFilter,
+        oninput: (e) => { state.projectFilter = e.target.value; draw(); } }));
+    return [heading(page, sourcesPill(o.sources)), h('div', { class: 'filters' }, search, chipsHost), tableHost,
       h('p', { class: 'note' }, '“Outside check” means Sonar checks the project\'s public address; “containers only” means it only knows the containers are running. ',
-        'Uptime leaves out time nobody observed; the share observed is shown under it.')];
+        'Uptime leaves out time nobody observed; the share observed is shown under it. Select a heading to sort by it.')];
   }
 
   // setProjectParam puts the open project in the address, so it can be shared
@@ -1143,7 +1238,7 @@
       h('div', { class: 'grid grid-3' }, diskCard(o.host, o.disk, o.logs), networkCard(o.host), databasesCard(o.databases)),
       h('div', { class: 'grid grid-1-1' }, diskByProjectCard(o.disk), logsCard(o.logs)),
       trafficCard(o.traffic, o.traffic_range),
-      projectsTable(infraProjects, { title: 'Infrastructure projects' }),
+      projectsTable(infraProjects, { title: 'Infrastructure projects', id: 'infra' }),
     ];
   }
 
