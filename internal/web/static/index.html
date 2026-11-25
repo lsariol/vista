@@ -23,7 +23,8 @@
     <header class="topbar">
       <label class="search-box">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4"/></svg>
-        <input id="search" type="search" placeholder="Search logs, then press Enter…" aria-label="Search logs" maxlength="200">
+        <input id="search" type="search" placeholder="Search logs, then press Enter" aria-label="Search logs (press / to jump here)" maxlength="200">
+        <kbd class="kbd" title="Press / to search">/</kbd>
       </label>
       <div class="grow"></div>
       <span class="updated" id="updated" aria-live="polite"></span>
@@ -34,7 +35,7 @@
         <option value="7d">Last 7 days</option>
         <option value="30d">Last 30 days</option>
       </select>
-      <button class="btn btn-icon" id="refresh" type="button" title="Refresh now" aria-label="Refresh now">⟳</button>
+      <button class="btn btn-icon" id="refresh" type="button" title="Refresh now" aria-label="Refresh now"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
     </header>
     <div class="content" id="page" tabindex="-1"></div>
   </main>

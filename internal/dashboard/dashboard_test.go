@@ -349,3 +349,19 @@ func TestIncidentsListTroubledDaysNewestFirst(t *testing.T) {
 		t.Errorf("without Sonar: %+v", empty)
 	}
 }
+
+func TestMergedSourceIsTheFreshestOfItsEqualCaches(t *testing.T) {
+	old, fresh := now.Add(-3*time.Minute), now.Add(-5*time.Second)
+	got := mergeSources([]source.Status{
+		{ID: "sonar", Name: "Sonar", State: source.OK, CheckedAt: &old},
+		{ID: "sonar", Name: "Sonar", State: source.OK, CheckedAt: &fresh},
+		{ID: "blackbox", Name: "Blackbox", State: source.OK, CheckedAt: &fresh},
+		{ID: "blackbox", Name: "Blackbox", State: source.Stale, CheckedAt: &old, Detail: "Blackbox can't be reached"},
+	})
+	if len(got) != 2 || !got[0].CheckedAt.Equal(fresh) {
+		t.Errorf("sonar = %+v", got[0])
+	}
+	if got[1].State != source.Stale {
+		t.Errorf("a stale cache must still win over a fresh one: %+v", got[1])
+	}
+}
