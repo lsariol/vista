@@ -46,6 +46,7 @@ func New(src *source.Set, log *slog.Logger, version string) http.Handler {
 	mux.HandleFunc("GET /api/v1/logs", s.logs)
 	mux.HandleFunc("GET /api/v1/logs/{id}/context", s.logContext)
 	mux.HandleFunc("GET /api/v1/log-sources", s.logSources)
+	mux.HandleFunc("GET /api/v1/error-counts", s.errorCounts)
 	mux.HandleFunc("GET /api/v1/deployments/{id}", s.deployment)
 	mux.HandleFunc("GET /api/v1/projects/{name}/releases", s.releases)
 	mux.HandleFunc("GET /api/v1/projects/{name}/usage", s.usage)
@@ -323,6 +324,21 @@ func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 		},
 	)
 	writeJSON(w, http.StatusOK, dashboard.BuildIncidents(s.now(), status, spans, states[:]))
+}
+
+// errorCounts is Blackbox's warn and error lines per bucket over a range.
+func (s *Server) errorCounts(w http.ResponseWriter, r *http.Request) {
+	rng, ok := rangeParam(r, "24h")
+	if !ok {
+		writeError(w, http.StatusBadRequest, badRange)
+		return
+	}
+	v, have, st := s.src.ErrorCounts[rng].Get(r.Context())
+	var errs *dashboard.Errors
+	if have {
+		errs = dashboard.ErrorsFrom(&v)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"range": rng, "errors": errs, "source": st})
 }
 
 func (s *Server) logSources(w http.ResponseWriter, r *http.Request) {

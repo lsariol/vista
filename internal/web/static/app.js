@@ -301,10 +301,10 @@
     el.title = iso ? `${fmtFull(iso)}. Vista refreshes every 30 seconds while you aren't typing or reading something you opened.` : '';
   }
 
-  async function loadOverview() {
+  async function loadOverview({ countOnly = false } = {}) {
     const o = await api(`/api/v1/overview?range=${encodeURIComponent(state.range)}`);
     state.overview = o;
-    setUpdated(o.generated_at);
+    if (!countOnly) setUpdated(o.generated_at);
     const serious = o.attention.filter((a) => a.level === 'down' || a.level === 'degraded').length;
     const count = $('#navCount');
     if (count) {
@@ -682,16 +682,69 @@
       h('p', { class: 'note' }, 'Images count only layers no other project shares.'));
   }
 
-  function trafficCard(traffic, range) {
+  // trafficTrend is a site's requests per bucket; Sonar lists only buckets
+  // with traffic, so the others are zero.
+  function trafficTrend(t, range, step) {
+    if (!step || !t.points) return null;
+    const ms = step * 1000, end = Math.ceil(Date.now() / ms) * ms, n = Math.round(rangeMs(range) / ms);
+    if (n < 2 || n > 2000) return null;
+    const start = end - n * ms, vals = new Array(n).fill(0);
+    for (const p of t.points) {
+      const i = Math.floor((Date.parse(p.t) - start) / ms);
+      if (i >= 0 && i < n) vals[i] += p.requests;
+    }
+    return sparkArea(vals, COLORS.rx);
+  }
+
+  function trafficCard(traffic, range, step) {
+    const wrap = h('div', { class: 'scroll-x' });
+    const cols = [
+      { key: 'host', label: 'Site', sort: (t) => t.host, cell: (t) => h('td', { class: 'mono' }, t.host) },
+      { key: 'project', label: 'Project', sort: (t) => t.project, cell: (t) => h('td', null, t.project
+        ? h('button', { type: 'button', class: 'link-btn', onclick: () => openProject(t.project) }, t.project) : '—') },
+      { key: 'trend', label: 'Requests over time', title: `Per ${fmtSeconds(step)}`, cell: (t) => h('td', { class: 'trend-cell' }, trafficTrend(t, range, step)) },
+      { key: 'requests', label: 'Requests', num: true, sort: (t) => t.requests, cell: (t) => h('td', { class: 'num' }, fmtCount(t.requests)) },
+      { key: 'errors', label: 'Server errors', num: true, title: 'Answers with a 5xx status', sort: (t) => t.errors_5xx,
+        cell: (t) => h('td', { class: `num ${!t.errors_5xx ? '' : t.requests && t.errors_5xx / t.requests < 0.01 ? 'yellow' : 'red'}` }, fmtCount(t.errors_5xx),
+          t.requests ? h('div', { class: 'cov' }, fmtPct(t.errors_5xx / t.requests * 100, t.errors_5xx / t.requests < 0.01 ? 2 : 1)) : null) },
+      { key: 'bytes', label: 'Sent', num: true, sort: (t) => t.bytes, cell: (t) => h('td', { class: 'num' }, fmtBytes(t.bytes)) },
+    ];
+    const draw = () => {
+      const rows = sortRows('traffic', traffic.slice().sort((a, b) => b.requests - a.requests), cols);
+      wrap.replaceChildren(h('table', { class: 'table' }, h('thead', null, sortHeader('traffic', cols, draw)),
+        h('tbody', null, rows.map((t) => h('tr', null, cols.map((c) => c.cell(t)))))));
+    };
+    if (traffic && traffic.length) draw();
     return h('article', { class: 'card panel' },
       panelHead('◎', 'Traffic per site', h('span', { class: 'muted' }, `${rangeLabel(range)}, from Cloudflare`)),
       !traffic ? h('div', { class: 'empty' }, 'Sonar can\'t be read.')
-        : !traffic.length ? h('div', { class: 'empty' }, 'No traffic recorded in this range.')
-          : h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
-            h('thead', null, h('tr', null, h('th', null, 'Site'), h('th', null, 'Project'), h('th', { class: 'num' }, 'Requests'), h('th', { class: 'num' }, 'Server errors'), h('th', { class: 'num' }, 'Sent'))),
-            h('tbody', null, traffic.slice().sort((a, b) => b.requests - a.requests).map((t) => h('tr', null,
-              h('td', { class: 'mono' }, t.host), h('td', null, t.project || '—'), h('td', { class: 'num' }, fmtCount(t.requests)),
-              h('td', { class: `num ${t.errors_5xx ? 'red' : ''}` }, fmtCount(t.errors_5xx)), h('td', { class: 'num' }, fmtBytes(t.bytes))))))));
+        : !traffic.length ? h('div', { class: 'empty' }, 'No traffic recorded in this range.') : wrap);
+  }
+
+  // logVolumeCard is what Blackbox keeps per service: lines, the newest, open streams.
+  function logVolumeCard(sources, err) {
+    const head = panelHead('▤', 'Log volume by service', h('span', { class: 'muted' }, 'What Blackbox keeps, up to 30 days'));
+    if (err) return h('article', { class: 'card panel' }, head, h('div', { class: 'empty' }, err));
+    const total = sources.reduce((n, x) => n + x.lines, 0) || 1;
+    const wrap = h('div', { class: 'scroll-x' });
+    const cols = [
+      { key: 'source', label: 'Project / service', sort: (x) => `${x.project || ''}/${x.service}`,
+        cell: (x) => h('td', null, h('strong', null, x.project || 'no project'), x.service && x.service !== x.project ? h('span', { class: 'muted' }, ` / ${x.service}`) : null) },
+      { key: 'lines', label: 'Lines kept', num: true, sort: (x) => x.lines,
+        cell: (x) => h('td', { class: 'num' }, fmtCount(x.lines), h('div', { class: 'mini-bar' }, h('span', { style: { width: `${Math.max(1, x.lines / total * 100)}%` } }))) },
+      { key: 'share', label: 'Share', num: true, sort: (x) => x.lines, cell: (x) => h('td', { class: 'num muted' }, fmtPct(x.lines / total * 100, 1)) },
+      { key: 'newest', label: 'Newest line', num: true, sort: (x) => (x.newest ? Date.parse(x.newest) : null),
+        cell: (x) => h('td', { class: 'num', title: x.newest ? fmtFull(x.newest) : '' }, x.newest ? ago(x.newest) : '—') },
+      { key: 'streams', label: 'Streams', num: true, title: 'Containers Blackbox is reading now', sort: (x) => x.open_streams, cell: (x) => h('td', { class: 'num' }, String(x.open_streams)) },
+      { key: 'versions', label: 'Versions', cell: (x) => h('td', { class: 'mono muted clip', title: (x.versions || []).join(', ') }, (x.versions || []).slice(-3).join(', ') || '—') },
+    ];
+    const draw = () => {
+      const rows = sortRows('logvol', sources.slice().sort((a, b) => b.lines - a.lines), cols);
+      wrap.replaceChildren(h('table', { class: 'table' }, h('thead', null, sortHeader('logvol', cols, draw)),
+        h('tbody', null, rows.map((x) => h('tr', { class: x.project ? 'clickable' : '', onclick: x.project ? () => openProject(x.project) : null }, cols.map((c) => c.cell(x)))))));
+    };
+    draw();
+    return h('article', { class: 'card panel' }, head, sources.length ? wrap : h('div', { class: 'empty' }, 'Blackbox holds no lines yet.'));
   }
 
   function sparkHealthCard(spark) {
@@ -1278,7 +1331,7 @@
 
   // ---------- Spark ----------
   async function renderSpark({ page }) {
-    const o = await loadOverview();
+    const [o, logs] = await Promise.all([loadOverview(), api('/api/v1/log-sources').then((r) => ({ list: r.sources, err: r.source && r.source.state !== 'ok' && !r.sources.length ? r.source.detail : null }), (e) => ({ list: [], err: e.message }))]);
     const infraProjects = o.projects.filter((p) => p.infrastructure);
     return [
       heading(page, sourcesPill(o.sources)),
@@ -1288,7 +1341,8 @@
         hostChart(o.host, { height: 260, band: true })),
       h('div', { class: 'grid grid-3' }, diskCard(o.host, o.disk, o.logs), networkCard(o.host), databasesCard(o.databases)),
       h('div', { class: 'grid grid-1-1' }, diskByProjectCard(o.disk), logsCard(o.logs)),
-      trafficCard(o.traffic, o.traffic_range),
+      trafficCard(o.traffic, o.traffic_range, o.traffic_bucket_seconds),
+      logVolumeCard(logs.list, logs.err),
       projectsTable(infraProjects, { title: 'Infrastructure projects', id: 'infra' }),
     ];
   }
@@ -1479,6 +1533,13 @@
     h('button', { class: 'btn', type: 'submit' }, 'Search'));
 
     const out = [heading(page), form];
+    // How warnings and errors spread over the range, from Blackbox's counts.
+    if (filters.range && !around) {
+      try {
+        const ec = await api(`/api/v1/error-counts?range=${encodeURIComponent(filters.range)}`);
+        if (ec.errors) out.push(errorChartCard(ec.errors, filters.range, filters.project));
+      } catch { /* the search below says what's wrong */ }
+    }
     if (filters.from || filters.to) {
       out.push(h('p', { class: 'note' }, `Window: ${filters.from ? fmtFull(filters.from) : 'start'} to ${filters.to ? fmtFull(filters.to) : 'now'}.`));
     }
@@ -1533,7 +1594,7 @@
     const lvl = r.level || 'unknown';
     const where = `${r.project || r.container}${r.service && r.service !== r.project ? `/${r.service}` : ''}`;
     const more = h('div', { class: 'log-more', hidden: true });
-    const row = h('div', { class: `log${target ? ' target' : ''}` },
+    const row = h('div', { class: `log row-${lvl}${target ? ' target' : ''}` },
       h('button', { class: 'log-line', type: 'button', 'aria-expanded': 'false', onclick: (e) => {
         const btn = e.currentTarget;
         const open = more.hidden;
@@ -1542,7 +1603,7 @@
         if (open && !more.childNodes.length) fillDetails(more, r);
       } },
       h('span', { class: 'log-ts', title: fmtFull(r.ts) }, compact ? fmtTime(r.ts) : new Date(r.ts).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })),
-      h('span', { class: `lvl-${lvl}` }, lvl.toUpperCase()),
+      h('span', null, h('span', { class: `lvl lvl-${lvl}` }, lvl === 'unknown' ? '—' : lvl.toUpperCase())),
       h('span', { class: 'log-src', title: where }, where),
       h('span', { class: 'log-msg' }, r.message, r.truncated ? h('span', { class: 'muted' }, ' [cut short]') : null)),
       more);
@@ -1632,16 +1693,26 @@
 
   async function renderSources({ page }) {
     const o = await loadOverview();
+    const version = (name) => { const p = o.projects.find((x) => x.name === name); return p && p.version; };
+    const extra = {
+      sonar: () => [version('sonar') ? h('small', null, `Version ${version('sonar')}`) : null,
+        o.spark.collectors.length ? h('div', { class: 'chips' }, o.spark.collectors.map((c) => h('span', {
+          class: `chip ${c.state === 'available' ? 'ok' : c.state === 'unsupported' ? 'off' : 'warn'}`,
+          title: c.error || (c.last_ok ? `Last reading ${fmtFull(c.last_ok)}` : c.state) }, `${c.name}: ${c.state}`))) : null],
+      blackbox: () => [o.logs && o.logs.version ? h('small', null, `Version ${o.logs.version}`) : null,
+        o.logs ? h('small', null, `Keeps ${fmtBytes(o.logs.stored_bytes)} of ${fmtBytes(o.logs.max_bytes)} · ${plural(o.logs.streams_open, 'stream', 'streams')} open · ${fmtSeconds(o.logs.lag_seconds)} behind`) : null],
+      lighthouse: () => [version('lighthouse') ? h('small', null, `Version ${version('lighthouse')}`) : null],
+    };
     return [
       heading(page),
       h('article', { class: 'card panel grid' }, o.sources.map((x) => {
         const info = SOURCE_INFO[x.id] || {};
-        return h('div', { class: 'list-row' },
+        return h('div', { class: 'list-row source-row' },
           h('div', { class: 'list-main' },
             h('strong', null, x.name),
             h('small', null, info.gives || ''),
+            extra[x.id] ? extra[x.id]() : null,
             x.detail ? h('small', { class: x.state === 'ok' ? '' : `t-${x.state}` }, x.detail) : null,
-            x.state !== 'not_connected' && info.missing ? h('small', null, `Not served yet: ${info.missing}`) : null,
             x.last_ok || x.checked_at ? h('small', null,
               x.checked_at ? `Checked ${ago(x.checked_at)}` : '', x.last_ok ? ` · last answer ${ago(x.last_ok)}` : ' · no answer yet') : null),
           badge(x.state));
@@ -1653,6 +1724,8 @@
   }
 
   // ---------- Start ----------
+  const USES_OVERVIEW = new Set(['overview', 'projects', 'spark', 'sources']);
+
   function start() {
     buildNav();
     $('#range').value = state.range;
@@ -1693,6 +1766,10 @@
     }, 30000);
     fetch('/healthz').then((r) => r.json()).then((b) => { $('#version').textContent = `Version ${b.version}`; }).catch(() => {});
     route();
+    // Pages that don't read the Overview still keep the problem count current.
+    const countOnly = () => { if (!USES_OVERVIEW.has(parseHash().page.id) && document.visibilityState === 'visible') loadOverview({ countOnly: true }).catch(() => {}); };
+    countOnly();
+    setInterval(countOnly, 60000);
   }
   start();
 })();
