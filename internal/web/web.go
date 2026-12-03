@@ -61,11 +61,11 @@ func New(src *source.Set, log *slog.Logger, version string) http.Handler {
 	return securityHeaders(mux)
 }
 
-// csp allows only Vista's own files: every value from a source is put on the
-// page as text, never as HTML.
+// csp allows only Vista's own files, since source values are put on the page as text.
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
+// securityHeaders sets the content security policy and the other safety headers.
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -77,6 +77,7 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// healthz answers the health check, which needs no sign-in.
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, r, http.StatusOK, map[string]string{"status": "ok", "version": s.version})
 }
@@ -93,6 +94,7 @@ func rangeParam(r *http.Request, def string) (string, bool) {
 
 const badRange = "range must be 1h, 24h, 7d or 30d."
 
+// overview is the Overview's data, which Projects, Spark and Sources share.
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	rng, ok := rangeParam(r, "1h")
 	if !ok {
@@ -245,6 +247,7 @@ func appsStatus(apps *source.SonarApps) source.Status {
 // sourceOrder is the order sources are listed in.
 var sourceOrder = map[string]int{"sonar": 0, "blackbox": 1, "lighthouse": 2, "apps": 3}
 
+// orderSources puts the sources in sourceOrder.
 func orderSources(states []source.Status) []source.Status {
 	out := make([]source.Status, len(states))
 	copy(out, states)
@@ -256,6 +259,7 @@ func orderSources(states []source.Status) []source.Status {
 	return out
 }
 
+// activity is the Activity timeline's data.
 func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 	rng, ok := rangeParam(r, "24h")
 	if !ok {
@@ -302,6 +306,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, r, http.StatusOK, dashboard.BuildActivity(in))
 }
 
+// incidents is the Incidents page's data.
 func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var status *source.SonarStatus
@@ -341,6 +346,7 @@ func (s *Server) errorCounts(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, r, http.StatusOK, map[string]any{"range": rng, "errors": errs, "source": st})
 }
 
+// logSources lists the projects and services Blackbox holds lines for.
 func (s *Server) logSources(w http.ResponseWriter, r *http.Request) {
 	v, _, st := s.src.LogSources.Get(r.Context())
 	if v == nil {
@@ -446,6 +452,7 @@ func parseLogQuery(r *http.Request, now time.Time) (source.LogQuery, error) {
 	return q, nil
 }
 
+// logs runs a checked log search on Blackbox.
 func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 	q, err := parseLogQuery(r, s.now())
 	if err != nil {
@@ -463,6 +470,7 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, r, http.StatusOK, page)
 }
 
+// logContext returns the lines around one log line.
 func (s *Server) logContext(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -494,6 +502,7 @@ func (s *Server) logContext(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, r, http.StatusOK, c)
 }
 
+// deployment returns one Lighthouse deploy with its steps.
 func (s *Server) deployment(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -511,6 +520,7 @@ func (s *Server) deployment(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, r, http.StatusOK, d)
 }
 
+// releases returns a project's version tags from Lighthouse.
 func (s *Server) releases(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if !namePattern.MatchString(name) {
@@ -528,6 +538,7 @@ func (s *Server) releases(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, r, http.StatusOK, map[string]any{"releases": rel})
 }
 
+// usage returns one project's resource use over a range.
 func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if !namePattern.MatchString(name) {

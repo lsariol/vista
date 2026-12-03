@@ -8,8 +8,7 @@ import (
 	"time"
 )
 
-// LogRecord is one log line from Blackbox. Message and Attrs are untrusted
-// text, as the container wrote them.
+// LogRecord is one log line from Blackbox; Message and Attrs are untrusted text.
 type LogRecord struct {
 	ID        int64           `json:"id"`
 	Time      time.Time       `json:"ts"`
@@ -77,6 +76,7 @@ type BlackboxStatus struct {
 // RecentErrors is how many of the newest error lines Vista shows.
 const RecentErrors = 10
 
+// blackboxStatus reads Blackbox's health and storage.
 func blackboxStatus(c *apiClient) func(context.Context) (BlackboxStatus, error) {
 	return func(ctx context.Context) (BlackboxStatus, error) {
 		var s BlackboxStatus
@@ -85,6 +85,7 @@ func blackboxStatus(c *apiClient) func(context.Context) (BlackboxStatus, error) 
 	}
 }
 
+// blackboxSources reads the projects and services Blackbox holds lines for.
 func blackboxSources(c *apiClient) func(context.Context) ([]LogSource, error) {
 	return func(ctx context.Context) ([]LogSource, error) {
 		var s struct {
@@ -95,6 +96,7 @@ func blackboxSources(c *apiClient) func(context.Context) ([]LogSource, error) {
 	}
 }
 
+// blackboxRecentErrors reads the newest error lines of the last 24 hours.
 func blackboxRecentErrors(c *apiClient) func(context.Context) ([]LogRecord, error) {
 	return func(ctx context.Context) ([]LogRecord, error) {
 		to := time.Now().UTC()
@@ -109,6 +111,7 @@ func blackboxRecentErrors(c *apiClient) func(context.Context) ([]LogRecord, erro
 	}
 }
 
+// blackboxGaps reads possible log gaps over the window up to now.
 func blackboxGaps(c *apiClient, window time.Duration) func(context.Context) ([]LogGap, error) {
 	return func(ctx context.Context) ([]LogGap, error) {
 		to := time.Now().UTC()

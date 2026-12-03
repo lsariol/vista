@@ -5,8 +5,10 @@ import (
 	"testing"
 )
 
+// env is getenv over a map.
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 
+// TestProdNeedsAccess refuses prod without the Access settings.
 func TestProdNeedsAccess(t *testing.T) {
 	_, err := Load(env(map[string]string{"APP_ENV": "prod"}))
 	if err == nil || !strings.Contains(err.Error(), "VISTA_ACCESS_TEAM and VISTA_ACCESS_AUD are required") {
@@ -18,6 +20,7 @@ func TestProdNeedsAccess(t *testing.T) {
 	}
 }
 
+// TestDevMayRunWithoutAccess allows dev without the Access settings.
 func TestDevMayRunWithoutAccess(t *testing.T) {
 	c, err := Load(env(map[string]string{"APP_ENV": "dev"}))
 	if err != nil {
@@ -28,6 +31,7 @@ func TestDevMayRunWithoutAccess(t *testing.T) {
 	}
 }
 
+// TestFullConfig reads every setting.
 func TestFullConfig(t *testing.T) {
 	c, err := Load(env(map[string]string{
 		"APP_ENV": "prod", "VISTA_ACCESS_TEAM": "Mobasity", "VISTA_ACCESS_AUD": "abc",
@@ -41,6 +45,7 @@ func TestFullConfig(t *testing.T) {
 	}
 }
 
+// TestRefusals refuses each kind of unusable setting.
 func TestRefusals(t *testing.T) {
 	cases := map[string]map[string]string{
 		"half access":    {"APP_ENV": "dev", "VISTA_ACCESS_TEAM": "team"},

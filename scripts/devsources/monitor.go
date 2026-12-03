@@ -98,6 +98,7 @@ var containers = map[string][][5]any{
 
 var infra = map[string]bool{"sparkdb": true, "cove": true, "lighthouse": true, "cloudflared": true, "sonar": true, "blackbox": true}
 
+// monitorProjects answers Sonar's project detail.
 func monitorProjects(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	var out []map[string]any
@@ -160,6 +161,7 @@ func monitorProjects(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"generated_at": now, "fresh": true, "projects": out})
 }
 
+// conditions answers Sonar's server conditions.
 func conditions(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	var collectors []map[string]any
@@ -173,6 +175,7 @@ func conditions(w http.ResponseWriter, r *http.Request) {
 		"collectors": collectors, "attention": []string{}})
 }
 
+// states answers Sonar's state changes.
 func states(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	span := spans[r.URL.Query().Get("range")][0]
@@ -206,6 +209,7 @@ func states(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"range": r.URL.Query().Get("range"), "from": from, "to": now, "generated_at": now, "projects": out})
 }
 
+// usage answers Sonar's resource use for one project.
 func usage(w http.ResponseWriter, r *http.Request) {
 	rng := r.URL.Query().Get("range")
 	sp, ok := spans[rng]
@@ -237,6 +241,7 @@ func usage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"range": rng, "from": from, "to": to, "bucket_seconds": int(sp[1].Seconds()), "generated_at": time.Now().UTC(), "services": out})
 }
 
+// databases answers Sonar's reading of sparkdb.
 func databases(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	dbs := []map[string]any{}
@@ -252,6 +257,7 @@ func databases(w http.ResponseWriter, r *http.Request) {
 		"now": map[string]any{"read_at": now.Add(-12 * time.Second), "max_connections": 100, "connections": total + 1, "databases": dbs}})
 }
 
+// disk answers Sonar's disk use per project.
 func disk(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	var ps []map[string]any
@@ -273,6 +279,7 @@ func disk(w http.ResponseWriter, r *http.Request) {
 			"projects": ps}})
 }
 
+// traffic answers Sonar's traffic per site.
 func traffic(w http.ResponseWriter, r *http.Request) {
 	var hosts []map[string]any
 	for _, p := range projects {
@@ -296,6 +303,7 @@ func traffic(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"range": r.URL.Query().Get("range"), "bucket_seconds": 3600, "generated_at": time.Now().UTC(), "hosts": hosts})
 }
 
+// apps answers Sonar's app reports.
 func apps(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	var days []map[string]any
@@ -352,6 +360,7 @@ func errorCounts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"from": from, "to": to, "bucket": map[bool]string{true: "day", false: "hour"}[step > time.Hour], "buckets": buckets, "totals": tl})
 }
 
+// errorGroups answers Blackbox's repeated errors.
 func errorGroups(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	g := func(fp, project, service string, count int64, first, last time.Duration, id int64) map[string]any {

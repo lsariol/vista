@@ -1,11 +1,4 @@
-// Command devsources stands in for Sonar, Blackbox and Lighthouse on a development
-// machine, with made-up data, so Vista can be run and looked at locally.
-//
-//	go run ./scripts/devsources            # listens on :2599
-//	APP_ENV=dev VISTA_SONAR_URL=http://localhost:2599 VISTA_SONAR_TOKEN=dev \
-//	  VISTA_BLACKBOX_URL=http://localhost:2599 VISTA_BLACKBOX_TOKEN=dev \
-//	  VISTA_LIGHTHOUSE_URL=http://localhost:2599 VISTA_LIGHTHOUSE_TOKEN=dev \
-//	  go run ./cmd/vista serve
+// Command devsources stands in for Sonar, Blackbox and Lighthouse with made-up data, for local runs.
 package main
 
 import (
@@ -20,6 +13,7 @@ import (
 	"time"
 )
 
+// project is one made-up project.
 type project struct {
 	name, state, version, evidence string
 	response                       int
@@ -40,6 +34,7 @@ var projects = []project{
 	{"vista", "operational", "v0.0.0", "checked", 12, nil},
 }
 
+// main serves the made-up answers on :2599, or the address given.
 func main() {
 	addr := ":2599"
 	if len(os.Args) > 1 {
@@ -71,6 +66,7 @@ func main() {
 	log.Fatal(http.ListenAndServe(addr, mux))
 }
 
+// writeJSON answers v as JSON.
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(v)
@@ -133,6 +129,7 @@ func status(w http.ResponseWriter, r *http.Request) {
 		"overall": map[string]any{"state": "degraded", "uptime_30d": map[string]any{"pct": 99.71, "coverage_pct": 98.4}}, "projects": out})
 }
 
+// record is one made-up log line.
 type record struct {
 	ID        int64           `json:"id"`
 	TS        time.Time       `json:"ts"`
@@ -173,6 +170,7 @@ func fakeLogs() []record {
 	return out
 }
 
+// logs answers Blackbox's log search.
 func logs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	from, _ := time.Parse(time.RFC3339, q.Get("from"))
@@ -223,6 +221,7 @@ func logs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"records": out, "next_cursor": next, "unknown_left_out": 0})
 }
 
+// logContext answers Blackbox's lines around one line.
 func logContext(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	all := fakeLogs()
@@ -240,6 +239,7 @@ func logContext(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"target": id, "records": out})
 }
 
+// projectOf is the project of log line id.
 func projectOf(all []record, id int64) string {
 	for _, r := range all {
 		if r.ID == id {
@@ -249,6 +249,7 @@ func projectOf(all []record, id int64) string {
 	return ""
 }
 
+// sources answers Blackbox's projects and services.
 func sources(w http.ResponseWriter, r *http.Request) {
 	var out []map[string]any
 	for _, p := range projects {
@@ -257,6 +258,7 @@ func sources(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"sources": out})
 }
 
+// gaps answers Blackbox's log gaps.
 func gaps(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	writeJSON(w, map[string]any{"gaps": []map[string]any{
@@ -297,6 +299,7 @@ func lhDeploys() []map[string]any {
 	}
 }
 
+// lhDeployments answers Lighthouse's deploys.
 func lhDeployments(w http.ResponseWriter, r *http.Request) {
 	from, _ := time.Parse(time.RFC3339, r.URL.Query().Get("from"))
 	out := []map[string]any{}
@@ -308,6 +311,7 @@ func lhDeployments(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"deployments": out, "next_cursor": nil})
 }
 
+// lhDeployment answers one Lighthouse deploy with its steps.
 func lhDeployment(w http.ResponseWriter, r *http.Request) {
 	for _, d := range lhDeploys() {
 		if fmt.Sprint(d["id"]) != r.PathValue("id") {
@@ -338,6 +342,7 @@ func lhDeployment(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, `{"error":"no such deployment"}`, http.StatusNotFound)
 }
 
+// lhReleases answers Lighthouse's releases.
 func lhReleases(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	project := r.URL.Query().Get("project")

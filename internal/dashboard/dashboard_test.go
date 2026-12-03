@@ -10,14 +10,18 @@ import (
 
 var now = time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 
+// str returns a pointer to s.
 func str(s string) *string { return &s }
 
+// status is a fresh Sonar answer with projects.
 func status(projects ...source.SonarProject) *source.SonarStatus {
 	return &source.SonarStatus{Fresh: true, Projects: projects}
 }
 
+// ok is a source that answered.
 func ok(id string) source.Status { return source.Status{ID: id, Name: id, State: source.OK} }
 
+// TestProjectsSortWorstFirstAndCount sorts projects worst first and counts each state.
 func TestProjectsSortWorstFirstAndCount(t *testing.T) {
 	o := BuildOverview(Inputs{Now: now, Range: "1h", StatusState: ok("sonar"),
 		Status: status(
@@ -47,6 +51,7 @@ func TestProjectsSortWorstFirstAndCount(t *testing.T) {
 	}
 }
 
+// TestStaleSonarMakesEveryStateUnknown shows every state as unknown, with the last known, while Sonar is stale.
 func TestStaleSonarMakesEveryStateUnknown(t *testing.T) {
 	stale := source.Status{ID: "sonar", Name: "Sonar", State: source.Stale, Detail: "Sonar can't be reached"}
 	o := BuildOverview(Inputs{Now: now, StatusState: stale, SourceStates: []source.Status{stale},
@@ -72,6 +77,7 @@ func TestStaleSonarMakesEveryStateUnknown(t *testing.T) {
 	}
 }
 
+// TestNoSonarIsUnknownNotHealthy shows Spark as unknown without Sonar.
 func TestNoSonarIsUnknownNotHealthy(t *testing.T) {
 	o := BuildOverview(Inputs{Now: now, StatusState: source.Status{ID: "sonar", State: source.NotConnected}})
 	if o.Spark.State != Unknown {
@@ -82,6 +88,7 @@ func TestNoSonarIsUnknownNotHealthy(t *testing.T) {
 	}
 }
 
+// TestFreshFalseIsUnknown shows states as unknown when Sonar's measurements are out of date.
 func TestFreshFalseIsUnknown(t *testing.T) {
 	st := status()
 	st.Fresh = false
@@ -91,6 +98,7 @@ func TestFreshFalseIsUnknown(t *testing.T) {
 	}
 }
 
+// TestRecentErrorsAndBlackboxMissing shows Blackbox's newest errors, and none when it can't be read.
 func TestRecentErrorsAndBlackboxMissing(t *testing.T) {
 	recs := []source.LogRecord{{ID: 2, Project: str("lys")}, {ID: 1, Container: "loose"}}
 	in := Inputs{Now: now, StatusState: ok("sonar"), Status: status(), RecentErrors: recs, ErrorsKnown: true}
@@ -107,6 +115,7 @@ func TestRecentErrorsAndBlackboxMissing(t *testing.T) {
 	}
 }
 
+// TestInfrastructureNotReportedIsUnknown lists infrastructure Sonar leaves out as unknown.
 func TestInfrastructureNotReportedIsUnknown(t *testing.T) {
 	o := BuildOverview(Inputs{Now: now, StatusState: ok("sonar"),
 		Status: status(source.SonarProject{Project: "cove", State: "down", Version: str("v1.4.0")})})
@@ -125,6 +134,7 @@ func TestInfrastructureNotReportedIsUnknown(t *testing.T) {
 	}
 }
 
+// TestHostNowIsSonarsReading shows the host's latest reading as Sonar gave it.
 func TestHostNowIsSonarsReading(t *testing.T) {
 	cpu := 12.0
 	read := now.Add(-30 * time.Second)
@@ -143,6 +153,7 @@ func TestHostNowIsSonarsReading(t *testing.T) {
 	}
 }
 
+// TestSparkStateIsSonarsConditions takes Spark's state from Sonar's conditions.
 func TestSparkStateIsSonarsConditions(t *testing.T) {
 	cond := func(state string, fresh bool) *source.SonarConditions {
 		return &source.SonarConditions{State: state, Fresh: fresh, Conditions: []source.Condition{
@@ -174,6 +185,7 @@ func TestSparkStateIsSonarsConditions(t *testing.T) {
 	}
 }
 
+// TestDetailAttachesToEachProject attaches Sonar's and Blackbox's detail to the right project.
 func TestDetailAttachesToEachProject(t *testing.T) {
 	infra, app := "infrastructure", "app"
 	data := int64(42)
@@ -224,6 +236,7 @@ func TestDetailAttachesToEachProject(t *testing.T) {
 	}
 }
 
+// TestStateChangesOnTheTimelineAndIncidents puts down and degraded spans on Activity and Incidents.
 func TestStateChangesOnTheTimelineAndIncidents(t *testing.T) {
 	spans := &source.SonarStates{Projects: []source.ProjectStates{{Project: "lys", Spans: []source.StateSpan{
 		{State: "operational", Start: now.Add(-3 * time.Hour), End: now.Add(-2 * time.Hour)},
@@ -252,6 +265,7 @@ func TestStateChangesOnTheTimelineAndIncidents(t *testing.T) {
 	}
 }
 
+// TestFailedDeployNeedsAttention lists a failed deploy under what needs attention.
 func TestFailedDeployNeedsAttention(t *testing.T) {
 	day := &source.SonarHost{Updates: []source.SonarUpdate{
 		{Project: "lys", Started: now.Add(-time.Hour), From: str("v1.0.0"), To: str("v1.1.0"), Outcome: "failed"},
@@ -271,6 +285,7 @@ func TestFailedDeployNeedsAttention(t *testing.T) {
 	}
 }
 
+// TestDeploysPreferLighthouse uses Lighthouse's deploys over Sonar's swaps when it answers.
 func TestDeploysPreferLighthouse(t *testing.T) {
 	sonarDay := &source.SonarHost{Updates: []source.SonarUpdate{{Project: "lys", Started: now.Add(-time.Hour), Outcome: "ok"}}}
 	lh := []source.LighthouseDeployment{
@@ -292,6 +307,7 @@ func TestDeploysPreferLighthouse(t *testing.T) {
 	}
 }
 
+// TestLighthouseStatesNeedAttention lists broken, failing and stopped projects.
 func TestLighthouseStatesNeedAttention(t *testing.T) {
 	lys := "lys"
 	o := BuildOverview(Inputs{Now: now, StatusState: ok("sonar"), Status: status(source.SonarProject{Project: "lys", State: "operational"}),
@@ -308,6 +324,7 @@ func TestLighthouseStatesNeedAttention(t *testing.T) {
 	}
 }
 
+// TestMergeSourcesKeepsTheWorst keeps each source's worst status.
 func TestMergeSourcesKeepsTheWorst(t *testing.T) {
 	got := mergeSources([]source.Status{
 		{ID: "sonar", State: source.OK},
@@ -320,6 +337,7 @@ func TestMergeSourcesKeepsTheWorst(t *testing.T) {
 	}
 }
 
+// TestActivityNewestFirst orders the timeline newest first.
 func TestActivityNewestFirst(t *testing.T) {
 	base := now.Truncate(time.Hour)
 	a := BuildActivity(ActivityInputs{Now: now, Range: "24h",
@@ -336,6 +354,7 @@ func TestActivityNewestFirst(t *testing.T) {
 	}
 }
 
+// TestIncidentsListTroubledDaysNewestFirst lists days with trouble, newest first.
 func TestIncidentsListTroubledDaysNewestFirst(t *testing.T) {
 	st := status(
 		source.SonarProject{Project: "lys", Days: []source.SonarDay{
@@ -353,6 +372,7 @@ func TestIncidentsListTroubledDaysNewestFirst(t *testing.T) {
 	}
 }
 
+// TestMergedSourceIsTheFreshestOfItsEqualCaches keeps the most recently checked of equal statuses.
 func TestMergedSourceIsTheFreshestOfItsEqualCaches(t *testing.T) {
 	old, fresh := now.Add(-3*time.Minute), now.Add(-5*time.Second)
 	got := mergeSources([]source.Status{
@@ -369,6 +389,7 @@ func TestMergedSourceIsTheFreshestOfItsEqualCaches(t *testing.T) {
 	}
 }
 
+// TestLogsLinkIsUTCAndEscaped gives a Logs link's times in UTC, escaped.
 func TestLogsLinkIsUTCAndEscaped(t *testing.T) {
 	plus2 := time.FixedZone("", 2*60*60)
 	got := logsLink("lys", time.Date(2026, 11, 18, 13, 0, 0, 0, plus2), time.Date(2026, 11, 18, 14, 0, 0, 0, plus2))

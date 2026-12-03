@@ -15,8 +15,7 @@ type Config struct {
 	Addr    string // listen address
 	Version string // the deployed release
 
-	// Cloudflare Access: the team name (<team>.cloudflareaccess.com) and the
-	// application's audience tag. Both empty turns the check off, in dev only.
+	// Cloudflare Access team name and audience tag; both empty turns the check off, in dev only.
 	AccessTeam string
 	AccessAUD  string
 
