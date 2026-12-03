@@ -1,17 +1,18 @@
 'use strict';
-// Vista's dashboard. Every value from a source is put on the page as text
-// (textContent, attributes), never as HTML: log lines are untrusted.
+// Vista's dashboard: every source value goes on the page as text, never HTML, since log lines are untrusted.
 (() => {
   // ---------- DOM helpers ----------
   const $ = (sel, root = document) => root.querySelector(sel);
   const SVGNS = 'http://www.w3.org/2000/svg';
 
+  // h makes an HTML element with attributes and children.
   function h(tag, attrs, ...kids) {
     const el = document.createElement(tag);
     setAttrs(el, attrs);
     add(el, kids);
     return el;
   }
+  // s makes an SVG element with attributes and children.
   function s(tag, attrs, ...kids) {
     const el = document.createElementNS(SVGNS, tag);
     for (const [k, v] of Object.entries(attrs || {})) {
@@ -44,6 +45,7 @@
     bars: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
     search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
   };
+  // icon is a line icon by name.
   function icon(name, size = 18) {
     return s('svg', { class: 'icon', width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
       'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, s('path', { d: ICONS[name] || ICONS.layers }));
@@ -51,8 +53,10 @@
   // The panels name their icons with a character; this is the drawing for each.
   const GLYPH = { '◇': 'box', '⚠': 'errors', '♧': 'bell', '〽': 'chart', '⇪': 'deploy', 'ϟ': 'server', '○': 'target', '◉': 'layers', '▤': 'logs',
     '⌁': 'pulse', '⌖': 'target', '▥': 'bars', '⇅': 'network', '◫': 'disk', '⛁': 'disk', '◎': 'globe', '▣': 'cpu' };
+  // iconFor is the icon a panel names by its character.
   const iconFor = (g) => h('span', { class: 'ico' }, icon(GLYPH[g] || g, 16));
 
+  // setAttrs sets attributes, listeners, classes, safe links and styles.
   function setAttrs(el, attrs) {
     for (const [k, v] of Object.entries(attrs || {})) {
       if (v == null || v === false) continue;
@@ -64,6 +68,7 @@
       else el.setAttribute(k, String(v));
     }
   }
+  // add appends children, values as text.
   function add(el, kids) {
     for (const k of kids.flat(Infinity)) {
       if (k == null || k === false) continue;
@@ -74,12 +79,17 @@
   const safeHref = (v) => (String(v).startsWith('#/') ? String(v) : '#/');
 
   // ---------- Formatting ----------
+
+  // isNum is true for a finite number.
   const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+  // fmtPct is a percentage, or a dash without one.
   const fmtPct = (v, d = 0) => (isNum(v) ? `${v.toFixed(d)}%` : '—');
+  // fmtUptime is an uptime, with two decimals near 100%.
   const fmtUptime = (u) => {
     if (!u || !isNum(u.pct)) return '—';
     return `${u.pct >= 99.95 ? u.pct.toFixed(2) : u.pct.toFixed(1)}%`;
   };
+  // fmtBytes is a size in bytes, in the largest fitting unit.
   function fmtBytes(n) {
     if (!isNum(n)) return '—';
     const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -87,12 +97,14 @@
     while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
     return `${n.toFixed(n >= 100 || i === 0 ? 0 : 1)} ${units[i]}`;
   }
+  // fmtSeconds is a short duration in seconds, minutes or hours.
   function fmtSeconds(sec) {
     if (!isNum(sec)) return '—';
     if (sec < 90) return `${Math.round(sec)} s`;
     if (sec < 5400) return `${Math.round(sec / 60)} min`;
     return `${(sec / 3600).toFixed(1)} h`;
   }
+  // fmtMinutes is a number of minutes, in hours from 90.
   const fmtMinutes = (m) => (m < 90 ? `${m} min` : `${(m / 60).toFixed(1)} h`);
   // Network rates are shown in bits per second, as links are sold.
   function fmtBits(bytesPerS) {
@@ -103,8 +115,11 @@
     if (b >= 1e3) return `${(b / 1e3).toFixed(b >= 1e5 ? 0 : 1)} kbps`;
     return `${Math.round(b)} bps`;
   }
+  // fmtRate is bytes per second.
   const fmtRate = (bytesPerS) => (isNum(bytesPerS) ? `${fmtBytes(bytesPerS)}/s` : '—');
+  // fmtCores is CPU cores as a percentage of one core.
   const fmtCores = (c) => (isNum(c) ? `${(c * 100).toFixed(c >= 0.1 ? 0 : 1)}%` : '—');
+  // fmtDuration is a long duration in days, hours and minutes.
   function fmtDuration(sec) {
     if (!isNum(sec)) return '—';
     const d = Math.floor(sec / 86400), hr = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
@@ -112,8 +127,11 @@
     if (hr) return `${plural(hr, 'hour', 'hours')}, ${m} min`;
     return `${m} min`;
   }
+  // fmtCount is a number with the viewer's separators.
   const fmtCount = (n) => (isNum(n) ? n.toLocaleString() : '—');
+  // toDate is an ISO time as a Date, or null.
   const toDate = (iso) => (iso ? new Date(iso) : null);
+  // fmtTime is a time of day, with the date when it isn't today.
   function fmtTime(iso) {
     const d = toDate(iso);
     if (!d) return '—';
@@ -121,10 +139,12 @@
     const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     return sameDay ? time : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`;
   }
+  // fmtFull is a full date and time.
   function fmtFull(iso) {
     const d = toDate(iso);
     return d ? d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' }) : '—';
   }
+  // ago is how long ago a moment was.
   function ago(iso) {
     const d = toDate(iso);
     if (!d) return '—';
@@ -134,6 +154,7 @@
     if (sec < 86400 * 2) return `${Math.round(sec / 3600)} h ago`;
     return `${Math.round(sec / 86400)} days ago`;
   }
+  // plural is n with the singular or plural noun.
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
   const LABEL = {
@@ -141,9 +162,11 @@
     ok: 'Answering', stale: 'Stale', unavailable: 'Unavailable', not_connected: 'Not connected',
     warn: 'Warning', info: 'Note',
   };
+  // badge is a state's dot and label.
   function badge(state, text) {
     return h('span', { class: 'state' }, h('i', { class: `dot ${state}` }), h('span', { class: `t-${state}` }, text || LABEL[state] || state));
   }
+  // projectBadge is a project's state, with the last known one when Sonar is stale.
   function projectBadge(p) {
     if (p.state === 'unknown' && p.last_known) {
       return h('span', { title: 'Sonar isn\'t answering; this was its last report.' },
@@ -153,6 +176,8 @@
   }
 
   // ---------- API ----------
+
+  // api reads Vista's JSON API, throwing its error message on failure.
   async function api(path) {
     let res;
     try {
@@ -195,6 +220,7 @@
     { id: 'sources', label: 'Sources', icon: 'layers', render: renderSources, auto: true, sub: 'Where Vista\'s information comes from, and how fresh it is' },
   ];
 
+  // parseHash is the page, argument and parameters in the address.
   function parseHash() {
     const raw = location.hash.replace(/^#\/?/, '');
     const [path, qs = ''] = raw.split('?');
@@ -202,11 +228,13 @@
     const page = PAGES.find((p) => p.id === parts[0]) || PAGES[0];
     return { page, arg: parts[1] || '', params: new URLSearchParams(qs) };
   }
+  // hashFor is the address of a page with parameters.
   const hashFor = (page, params) => {
     const qs = new URLSearchParams(Object.entries(params || {}).filter(([, v]) => v != null && v !== '')).toString();
     return `#/${page}${qs ? `?${qs}` : ''}`;
   };
 
+  // buildNav draws the page links.
   function buildNav() {
     $('#nav').replaceChildren(...PAGES.map((p) => h('a', { href: `#/${p.id}`, 'data-page': p.id },
       h('span', { class: 'nav-ico', 'aria-hidden': 'true' }, icon(p.icon)),
@@ -214,6 +242,7 @@
       p.id === 'overview' ? h('span', { class: 'nav-count', id: 'navCount', hidden: true }) : null)));
   }
 
+  // route draws the page the address names, keeping the old page if a refresh fails.
   async function route({ quiet = false } = {}) {
     const { page, arg, params } = parseHash();
     const token = ++state.token;
@@ -222,8 +251,7 @@
       else a.removeAttribute('aria-current');
     });
     const linkedRange = ['1h', '24h', '7d', '30d'].includes(params.get('range')) ? params.get('range') : '';
-    // Activity and Logs keep their own range in the address; the other pages
-    // read state.range, so a linked range becomes it and the picker matches the data.
+    // Activity and Logs keep their own range; on the other pages a linked range becomes state.range.
     if (linkedRange && page.id !== 'activity' && page.id !== 'logs') state.range = linkedRange;
     $('#range').value = linkedRange || state.range;
     state.pageTitle = page.id === 'overview' ? 'Vista' : `${page.label} · Vista`;
@@ -255,6 +283,7 @@
     else if (!quiet) closeDrawer(false);
   }
 
+  // setTitle puts the problem count and page name in the tab.
   function setTitle() {
     document.title = `${state.problems ? `(${state.problems}) ` : ''}${state.pageTitle || 'Vista'}`;
   }
@@ -271,8 +300,7 @@
     }
   }
 
-  // userBusy is true while someone is typing, choosing, selecting text or
-  // reading something they opened: a refresh then would undo it.
+  // userBusy is true while someone types, chooses, selects text or reads what they opened.
   function userBusy() {
     const page = $('#page');
     const a = document.activeElement;
@@ -292,12 +320,14 @@
       h('div', { class: 'grid grid-3' }, box('skel-panel short'), box('skel-panel short'), box('skel-panel short')));
   }
 
+  // heading is a page's title and subtitle, with optional controls.
   function heading(page, extra) {
     return h('div', { class: 'heading' },
       h('div', null, h('h1', null, page.label), h('div', { class: 'subtitle' }, page.sub)),
       extra || null);
   }
 
+  // setUpdated shows when the page's data was generated.
   function setUpdated(iso) {
     const el = $('#updated');
     state.updatedText = iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
@@ -305,6 +335,7 @@
     el.title = iso ? `${fmtFull(iso)}. Vista refreshes every 30 seconds while you aren't typing or reading something you opened.` : '';
   }
 
+  // loadOverview reads the Overview's data and updates the problem count.
   async function loadOverview({ countOnly = false } = {}) {
     const o = await api(`/api/v1/overview?range=${encodeURIComponent(state.range)}`);
     state.overview = o;
@@ -322,6 +353,8 @@
   }
 
   // ---------- Shared pieces ----------
+
+  // sourcesPill says whether every source is answering.
   function sourcesPill(sources) {
     const bad = sources.filter((x) => x.state === 'unavailable' || x.state === 'stale');
     if (bad.length) {
@@ -342,6 +375,7 @@
 
   // sparkArea is a small filled trend, scaled to its own range so movement shows.
   let sparkId = 0;
+  // sparkArea is a small filled trend, scaled to its own range so movement shows.
   function sparkArea(values, color) {
     const W = 120, H = 34;
     const nums = values.filter(isNum);
@@ -361,10 +395,9 @@
     return svg;
   }
 
-  // Sortable tables. A column with sort() can be ordered by clicking its
-  // heading: once in its natural direction, again reversed, a third time
-  // back to the page's own order.
+  // STATE_RANK orders states worst first.
   const STATE_RANK = { down: 0, degraded: 1, unknown: 2, updating: 3, healthy: 4 };
+  // sortRows orders rows by the table's chosen column, unknown values last.
   function sortRows(id, rows, cols) {
     const sort = state.sorts[id];
     const col = sort && cols.find((c) => c.key === sort.key);
@@ -376,6 +409,7 @@
       return (typeof x === 'string' ? x.localeCompare(y) : x - y) * dir;
     });
   }
+  // sortHeader is a heading row; a click sorts, a second reverses, a third restores the order.
   function sortHeader(id, cols, redraw) {
     const sort = state.sorts[id] || {};
     return h('tr', null, cols.map((c) => {
@@ -400,13 +434,16 @@
     if (sec < 172800) return `${Math.round(sec / 3600)} h`;
     return `${Math.round(sec / 86400)} days`;
   }
+  // shortRange is a range's short label.
   const shortRange = (r) => ({ '1h': '1 h', '24h': '24 h', '7d': '7 d', '30d': '30 d' }[r] || r);
 
+  // dayStrip is a project's daily history as a strip of days.
   function dayStrip(days, large) {
     if (!days || !days.length) return h('span', { class: 'muted' }, '—');
     return h('div', { class: `days${large ? ' large' : ''}`, role: 'img', 'aria-label': `${days.length} days of history` },
       days.map((d) => h('span', { class: `day ${d.state}`, title: dayTitle(d) })));
   }
+  // dayTitle describes one day of a project's history.
   function dayTitle(d) {
     if (d.state === 'no_data') return `${d.date} (UTC): no data`;
     const parts = [`${d.date} (UTC): ${isNum(d.uptime_pct) ? `${d.uptime_pct.toFixed(2)}% up` : 'not enough data'}`];
@@ -418,7 +455,8 @@
   }
 
   // ---------- Charts ----------
-  // A time chart drawn at the container's width; nulls are gaps.
+
+  // lineChart draws a time chart at its container's width; nulls are gaps.
   function lineChart(opts) {
     const wrap = h('div', { class: 'chart-wrap' });
     let lastW = 0;
@@ -431,6 +469,7 @@
     return wrap;
   }
 
+  // drawChart draws a time chart's grid, lines, deploy markers and tooltip at width W.
   function drawChart(wrap, W, { height = 190, from, to, series, markers = [], label, yMax = 100,
     axis = (v) => `${Math.round(v)}%`, tipFmt = (v) => fmtPct(v, 1) }) {
     const H = height, pad = { l: 52, r: 10, t: 10, b: 22 };
@@ -507,6 +546,7 @@
     wrap.replaceChildren(svg, tip);
   }
 
+  // niceMax rounds a chart's top up to 1, 2, 2.5 or 5 times a power of ten.
   function niceMax(v) {
     if (!isNum(v) || v <= 0) return 1;
     const p = 10 ** Math.floor(Math.log10(v));
@@ -514,6 +554,7 @@
     return 10 * p;
   }
 
+  // segments splits points into runs without gaps.
   function segments(points) {
     const out = [];
     let cur = [];
@@ -525,19 +566,20 @@
     return out;
   }
 
+  // tickLabel is a time axis label: a time of day, or a day on longer spans.
   function tickLabel(t, span) {
     const d = new Date(t);
     if (span <= 36 * 3600e3) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     return d.toLocaleDateString([], { weekday: 'short', day: 'numeric' });
   }
 
+  // hostChart is the host's CPU, memory and disk over the range, with deploys marked.
   function hostChart(host, { height, band } = {}) {
     if (!host.points.length) {
       return h('div', { class: 'empty' }, 'No host history: Sonar can\'t be read.');
     }
     const pts = host.points.map((p) => ({ t: Date.parse(p.t), p }));
-    // The band is the bucket's lowest and highest one-minute average: its
-    // 5-second extremes would show a few seconds of a build as a near-full CPU.
+    // One-minute averages, since 5-second extremes would show a short build as a full CPU.
     const pick = (key) => pts.map(({ t, p }) => ({ t, v: p[key] ? p[key].avg : null,
       min: p[key] ? p[key].minute_min : null, max: p[key] ? p[key].minute_max : null }));
     const disk = pts.map(({ t, p }) => ({ t, v: isNum(p.disk_used_bytes) && p.disk_total_bytes ? p.disk_used_bytes / p.disk_total_bytes * 100 : null }));
@@ -579,6 +621,7 @@
     return { name, now: live || null, series: host.network.find((n) => n.interface === name) || null };
   }
 
+  // networkChart is the main interface's traffic in and out over the range.
   function networkChart(host, { height = 150 } = {}) {
     const { name, series } = mainInterface(host);
     if (!series || !series.points.length) return h('div', { class: 'empty' }, 'No network history: Sonar doesn\'t serve it yet.');
@@ -597,6 +640,7 @@
     ];
   }
 
+  // networkCard is the main interface's rates now and over the range.
   function networkCard(host) {
     const { name, now } = mainInterface(host);
     return h('article', { class: 'card panel' },
@@ -608,6 +652,7 @@
       name ? null : h('p', { class: 'note' }, 'Sonar hasn\'t read the host\'s network yet.'));
   }
 
+  // panelHead is a panel's icon, title and optional extra.
   const panelHead = (ico, title, extra) => h('div', { class: 'panel-head' },
     h('div', { class: 'panel-title' }, iconFor(ico), title), extra || null);
 
@@ -621,6 +666,7 @@
       h('span', { class: 'bar-value' }, value));
   }
 
+  // serverCard is the server's uptime, cores, memory and containers running.
   function serverCard(host, containers) {
     const n = host.now;
     const running = containers ? containers.filter((c) => c.state === 'running').length : null;
@@ -639,6 +685,7 @@
       ] : h('div', { class: 'empty' }, 'Sonar hasn\'t read the host yet, or can\'t be read.'));
   }
 
+  // diskCard is the filesystem's use, Docker's share and Blackbox's storage.
   function diskCard(host, disk, logs) {
     const d = host.now && host.now.disk;
     const rows = [];
@@ -658,6 +705,7 @@
       h('p', { class: 'note' }, 'Shares are of the whole disk. Logs are measured against Blackbox\'s own cap.'));
   }
 
+  // databasesCard is sparkdb's connections and each database's size.
   function databasesCard(db) {
     return h('article', { class: 'card panel' },
       panelHead('⛁', 'Databases', db ? h('span', { class: 'muted' }, `sparkdb, read ${ago(db.read_at)}`) : null),
@@ -671,6 +719,7 @@
       ] : h('div', { class: 'empty' }, 'Sonar hasn\'t read sparkdb yet, or can\'t be read.'));
   }
 
+  // diskByProjectCard is each project's data, images, containers and volumes on disk.
   function diskByProjectCard(disk) {
     if (!disk) return h('article', { class: 'card panel' }, panelHead('◫', 'Disk use by project'), h('div', { class: 'empty' }, 'Sonar hasn\'t measured it yet, or can\'t be read.'));
     const rows = disk.projects.map((p) => ({ ...p, total: (p.data_bytes || 0) + p.image_bytes + p.container_bytes + p.volume_bytes }))
@@ -686,8 +735,7 @@
       h('p', { class: 'note' }, 'Images count only layers no other project shares.'));
   }
 
-  // trafficTrend is a site's requests per bucket; Sonar lists only buckets
-  // with traffic, so the others are zero.
+  // trafficTrend is a site's requests per bucket, the buckets Sonar leaves out as zero.
   function trafficTrend(t, range, step) {
     if (!step || !t.points) return null;
     const ms = step * 1000, end = Math.ceil(Date.now() / ms) * ms, n = Math.round(rangeMs(range) / ms);
@@ -700,6 +748,7 @@
     return sparkArea(vals, COLORS.rx);
   }
 
+  // trafficCard is each site's requests, server errors and trend.
   function trafficCard(traffic, range, step) {
     const wrap = h('div', { class: 'scroll-x' });
     const cols = [
@@ -751,6 +800,7 @@
     return h('article', { class: 'card panel' }, head, sources.length ? wrap : h('div', { class: 'empty' }, 'Blackbox holds no lines yet.'));
   }
 
+  // sparkHealthCard is Spark's state from Sonar's conditions, with the reasons.
   function sparkHealthCard(spark) {
     return h('article', { class: 'card panel' },
       panelHead('ϟ', 'Spark health'),
@@ -768,6 +818,7 @@
       }, c.name))) : null);
   }
 
+  // donut is the projects by state, as a ring.
   function donut(t) {
     const parts = [['healthy', t.healthy, '#20d58a'], ['updating', t.updating, '#299dff'], ['degraded', t.degraded, '#ffbe45'], ['down', t.down, '#fc526b'], ['unknown', t.unknown, '#8397b0']];
     const r = 52, c = 2 * Math.PI * r;
@@ -787,6 +838,8 @@
   }
 
   // ---------- Overview ----------
+
+  // renderOverview is the Overview page.
   async function renderOverview({ page }) {
     const o = await loadOverview();
     const host = o.host, n = host.now;
@@ -833,8 +886,10 @@
 
   // cpuShare is a container's CPU as a share of the whole host, or of one core when the core count isn't known.
   const cpuShare = (c, cores) => (isNum(c.usage.cpu_cores) ? c.usage.cpu_cores / (cores || 1) * 100 : null);
+  // netRate is a container's network traffic in and out together.
   const netRate = (c) => (isNum(c.usage.net_rx_bytes_per_s) ? c.usage.net_rx_bytes_per_s + (c.usage.net_tx_bytes_per_s || 0) : null);
 
+  // topContainersCard is the five containers using the most CPU, memory or network.
   function topContainersCard(ctrs, cores) {
     const body = h('div', { class: 'bars top-list' });
     const by = {
@@ -859,6 +914,7 @@
       h('p', { class: 'note' }, cores ? `CPU is a share of all ${cores} cores.` : 'CPU is a share of one core.'));
   }
 
+  // containersCard is every container with its state, use and restarts, filtered and sorted.
   function containersCard(ctrs, cores) {
     const wrap = h('div', { class: 'scroll-x' });
     const count = h('span', { class: 'muted' });
@@ -906,6 +962,7 @@
       panelHead('◇', h('span', null, 'Containers ', count), h('div', { class: 'panel-tools' }, search, status)), wrap);
   }
 
+  // loadCard is the load average and each core's use.
   function loadCard(n) {
     return h('article', { class: 'card panel' }, panelHead('▣', 'System load'),
       n ? [
@@ -921,6 +978,7 @@
       ] : h('div', { class: 'empty' }, 'Sonar hasn\'t read the host yet, or can\'t be read.'));
   }
 
+  // errorsCard is the projects with the most error lines, and the repeated errors.
   function errorsCard(errors, range) {
     const head = panelHead('⚠', `Errors, ${rangeLabel(range).toLowerCase()}`, h('a', { href: hashFor('logs', { level: 'error', range }) }, 'Error lines in Logs'));
     if (!errors) return h('article', { class: 'card panel' }, head, h('div', { class: 'empty' }, 'Blackbox can\'t be read.'));
@@ -942,6 +1000,7 @@
       ] : null);
   }
 
+  // progress is the projects by state, as a bar.
   function progress(t) {
     const bar = h('div', { class: 'progress', role: 'img', 'aria-label': `${t.healthy} of ${t.total} healthy` });
     if (!t.total) return bar;
@@ -951,12 +1010,14 @@
     return bar;
   }
 
+  // storageBar is Blackbox's storage against its cap.
   function storageBar(l) {
     const pct = Math.min(100, l.stored_bytes / l.max_bytes * 100);
     const fill = pct > 90 ? '#fc526b' : pct > 75 ? '#ffbe45' : '#20d58a';
     return h('div', { class: 'progress', title: `${pct.toFixed(0)}% of Blackbox's cap` }, h('span', { style: { width: `${pct}%`, background: fill } }));
   }
 
+  // rangeLabel is a range's long label.
   const rangeLabel = (r) => ({ '1h': 'Last hour', '24h': 'Last 24 hours', '7d': 'Last 7 days', '30d': 'Last 30 days' }[r] || r);
 
   // attnTitle links an attention item: a project's opens its panel in place.
@@ -967,6 +1028,7 @@
     return a.link ? h('a', { href: a.link }, a.title) : a.title;
   }
 
+  // problemBanner names the projects that are down or degraded.
   function problemBanner(items) {
     const serious = items.filter((a) => a.level === 'down' || a.level === 'degraded');
     if (!serious.length) return null;
@@ -984,6 +1046,7 @@
       } }, 'Everything that needs attention'));
   }
 
+  // attentionPanel is what needs attention, most serious first.
   function attentionPanel(items) {
     const body = items.length
       ? items.slice(0, 12).map((a) => h('div', { class: 'attn' },
@@ -999,6 +1062,7 @@
       body);
   }
 
+  // deploysPanel is the range's newest deploys.
   function deploysPanel(host) {
     const list = host.deploys.slice().reverse().slice(0, 8);
     return h('article', { class: 'card panel' },
@@ -1018,13 +1082,16 @@
       host.deploy_source === 'Lighthouse' ? null : h('a', { href: hashFor('logs', { project: 'lighthouse', q: 'deploy', range: '7d' }) }, 'Lighthouse\'s deploy log')));
   }
 
+  // outcomeBadge is a deploy's outcome as a state.
   const outcomeBadge = (o) => badge(o === 'ok' ? 'healthy' : 'down', o === 'ok' ? 'OK' : o);
 
   // Lighthouse's own word for a project, shown as a state.
   const LH_STATE = { ok: ['healthy', 'Deploying normally'], failing: ['degraded', 'Deploys failing'], broken: ['down', 'Broken'],
     stopped: ['unknown', 'Stopped'], not_deployed: ['unknown', 'Not deployed yet'] };
+  // lhBadge is Lighthouse's state for a project.
   const lhBadge = (st) => badge(...(LH_STATE[st] || ['unknown', st]));
 
+  // projectsTable is the projects table, filtered by state and sorted.
   function projectsTable(projects, { title, grouped, filter, id = 'projects' } = {}) {
     const cols = [
       { key: 'name', label: 'Project', sort: (p) => p.name,
@@ -1078,6 +1145,8 @@
   }
 
   // ---------- Projects ----------
+
+  // renderProjects is the Projects page.
   async function renderProjects({ page }) {
     const o = await loadOverview();
     const tableHost = h('div');
@@ -1104,8 +1173,7 @@
         'Uptime leaves out time nobody observed; the share observed is shown under it. Select a heading to sort by it.')];
   }
 
-  // setProjectParam puts the open project in the address, so it can be shared
-  // or reloaded, without re-rendering the page under it.
+  // setProjectParam puts the open project in the address without re-rendering the page.
   function setProjectParam(name) {
     const { page, arg, params } = parseHash();
     if (name) params.set('project', name);
@@ -1116,6 +1184,7 @@
     history.replaceState(null, '', `${base}${qs ? `?${qs}` : ''}`);
   }
 
+  // openProject opens a project's panel with what's wrong and its detail.
   async function openProject(name, { fromRoute = false } = {}) {
     if (!fromRoute) setProjectParam(name);
     const back = $('#drawerBackdrop');
@@ -1208,8 +1277,7 @@
     }
   }
 
-  // problemsSection lists what the sources report as wrong with a project:
-  // failing checks, stopped or unhealthy containers, failing deploys.
+  // problemsSection lists a project's failing checks, stopped or unhealthy containers and failing deploys.
   function problemsSection(p, containers) {
     const items = [];
     for (const c of p.checks || []) {
@@ -1243,6 +1311,7 @@
           h('div', { class: 'attn-detail' }, 'From Blackbox; the newest are under Errors.'))) : null));
   }
 
+  // containerList is a project's containers with their state and use.
   function containerList(containers, project) {
     if (!containers) return h('div', { class: 'card muted' }, 'Sonar can\'t be read.');
     const list = containers.filter((c) => c.project === project);
@@ -1256,6 +1325,7 @@
       containerBadge(c))));
   }
 
+  // containerBadge is a container's state and health.
   function containerBadge(c) {
     if (c.state !== 'running') return badge(c.state === 'restarting' ? 'degraded' : 'down', c.state ? c.state[0].toUpperCase() + c.state.slice(1) : 'Unknown');
     if (c.health === 'unhealthy') return badge('down', 'Unhealthy');
@@ -1263,6 +1333,7 @@
     return badge('healthy', 'Running');
   }
 
+  // storageSection is a project's data folder, databases and traffic.
   function storageSection(p) {
     const rows = [];
     if (p.disk) {
@@ -1274,6 +1345,7 @@
     return rows.length ? section('Storage', h('div', { class: 'card' }, rows)) : null;
   }
 
+  // appSection is the counters and checks a project's app reports.
   function appSection(p) {
     const a = p.app;
     if (!a) return section('Usage', h('div', { class: 'card muted' }, `Not instrumented: ${p.name} doesn't serve a report.`));
@@ -1285,6 +1357,7 @@
       !a.counters.length && !a.checks.length ? h('div', { class: 'muted' }, 'Its report has no counters or checks.') : null));
   }
 
+  // loadUsage draws a project's resource use over the range into host.
   async function loadUsage(name, host) {
     try {
       const u = await api(`/api/v1/projects/${encodeURIComponent(name)}/usage?range=${encodeURIComponent(state.range)}`);
@@ -1312,6 +1385,7 @@
     }
   }
 
+  // loadReleases lists a project's releases into host.
   async function loadReleases(name, host) {
     try {
       const { releases } = await api(`/api/v1/projects/${encodeURIComponent(name)}/releases`);
@@ -1324,6 +1398,7 @@
     }
   }
 
+  // closeDrawer closes the project panel and, unless told not to, drops it from the address.
   function closeDrawer(updateHash = true) {
     const back = $('#drawerBackdrop');
     if (back.hidden) return;
@@ -1331,10 +1406,14 @@
     if (updateHash) setProjectParam(null);
   }
 
+  // section is a titled part of the project panel.
   const section = (title, ...body) => h('section', { class: 'section' }, h('h3', null, title), body);
+  // kv is a label and value row.
   const kv = (k, v) => h('div', { class: 'kv' }, h('span', null, k), h('span', null, v));
 
   // ---------- Spark ----------
+
+  // renderSpark is the Spark page.
   async function renderSpark({ page }) {
     const [o, logs] = await Promise.all([loadOverview(), api('/api/v1/log-sources').then((r) => ({ list: r.sources, err: r.source && r.source.state !== 'ok' && !r.sources.length ? r.source.detail : null }), (e) => ({ list: [], err: e.message }))]);
     const infraProjects = o.projects.filter((p) => p.infrastructure);
@@ -1352,6 +1431,7 @@
     ];
   }
 
+  // infraCard is each infrastructure project's state.
   function infraCard(infra) {
     return h('article', { class: 'card panel' },
       h('div', { class: 'panel-head' }, h('div', { class: 'panel-title' }, iconFor('◉'), 'Infrastructure')),
@@ -1362,6 +1442,7 @@
       h('p', { class: 'note' }, 'As Sonar reports them. Vista runs no checks of its own.'));
   }
 
+  // logsCard is Blackbox's collection state.
   function logsCard(l) {
     return h('article', { class: 'card panel' },
       h('div', { class: 'panel-head' }, h('div', { class: 'panel-title' }, iconFor('▤'), 'Log collection')),
@@ -1377,6 +1458,8 @@
   }
 
   // ---------- Activity ----------
+
+  // renderActivity is the Activity timeline, filtered by project and kind.
   async function renderActivity({ page, params }) {
     const range = params.get('range') || state.range;
     const a = await api(`/api/v1/activity?range=${encodeURIComponent(range)}`);
@@ -1437,6 +1520,7 @@
       h('div', { class: 'legend' }, h('span', null, h('i', { style: { background: COLORS.err } }), 'Errors'), h('span', null, h('i', { style: { background: COLORS.warn } }), 'Warnings')));
   }
 
+  // barChart is error and warning lines per bucket, at its container's width.
   function barChart({ start, step, err, warn, height = 120 }) {
     const wrap = h('div', { class: 'chart-wrap' });
     const draw = (W) => {
@@ -1470,6 +1554,7 @@
     return wrap;
   }
 
+  // rangeMs is a range in milliseconds.
   const rangeMs = (r) => ({ '1h': 36e5, '24h': 864e5, '7d': 7 * 864e5, '30d': 30 * 864e5 }[r] || 864e5);
 
   // stepsToggle shows a Lighthouse deploy's steps, loaded when first opened.
@@ -1495,6 +1580,7 @@
     return [btn, box];
   }
 
+  // sourceWarnings names the sources that can't be read.
   function sourceWarnings(sources) {
     const bad = sources.filter((x) => x.state === 'unavailable' || x.state === 'stale');
     if (!bad.length) return null;
@@ -1504,6 +1590,7 @@
   // ---------- Logs ----------
   const LOG_RANGES = ['1h', '24h', '7d', '30d'];
 
+  // renderLogs is the Logs page: its filters, chart and results.
   async function renderLogs({ page, params }) {
     const filters = {
       range: params.get('range') || (params.get('from') ? '' : '1h'),
@@ -1583,6 +1670,7 @@
     return out;
   }
 
+  // contextPanel is the lines around one log line.
   async function contextPanel(id) {
     try {
       const c = await api(`/api/v1/logs/${encodeURIComponent(id)}/context?before=30&after=30`);
@@ -1595,6 +1683,7 @@
     }
   }
 
+  // logRow is one log line, opening to its fields.
   function logRow(r, { target = false, compact = false } = {}) {
     const lvl = r.level || 'unknown';
     const where = `${r.project || r.container}${r.service && r.service !== r.project ? `/${r.service}` : ''}`;
@@ -1615,6 +1704,7 @@
     return row;
   }
 
+  // fillDetails puts a log line's fields and links into el.
   function fillDetails(el, r) {
     let attrs = '';
     if (r.attrs != null) {
@@ -1644,6 +1734,8 @@
   }
 
   // ---------- Incidents ----------
+
+  // renderIncidents is the Incidents page.
   async function renderIncidents({ page }) {
     const inc = await api('/api/v1/incidents');
     setUpdated(inc.generated_at);
@@ -1696,6 +1788,7 @@
     apps: { gives: 'Counters and checks each application reports, such as games played or commands run, collected by Sonar.' },
   };
 
+  // renderSources is the Sources page.
   async function renderSources({ page }) {
     const o = await loadOverview();
     const version = (name) => { const p = o.projects.find((x) => x.name === name); return p && p.version; };
@@ -1731,6 +1824,7 @@
   // ---------- Start ----------
   const USES_OVERVIEW = new Set(['overview', 'projects', 'spark', 'sources']);
 
+  // start draws the page and wires up the controls.
   function start() {
     buildNav();
     $('#range').value = state.range;
