@@ -52,6 +52,10 @@ func main() {
 }
 
 func runHelp(args []string) int {
+	if len(args) > 1 {
+		fmt.Fprintln(os.Stderr, "! help takes at most one command.\nUsage: vista help [command]")
+		return 1
+	}
 	if len(args) > 0 {
 		for _, c := range commands {
 			if c.name == args[0] {
@@ -70,14 +74,25 @@ func runHelp(args []string) int {
 }
 
 func runVersion(args []string) int {
+	if !noArgs("version", args) {
+		return 1
+	}
 	fmt.Println(version())
 	return 0
 }
 
+// noArgs refuses arguments for a command that takes none, with its usage.
+func noArgs(name string, args []string) bool {
+	if len(args) == 0 {
+		return true
+	}
+	fmt.Fprintf(os.Stderr, "! %s takes no arguments.\nUsage: vista %s\n", name, name)
+	return false
+}
+
 // runServe runs the dashboard until SIGINT or SIGTERM (docker stop).
 func runServe(args []string) int {
-	if len(args) > 0 {
-		fmt.Fprintln(os.Stderr, "! serve takes no arguments.\nUsage: vista serve")
+	if !noArgs("serve", args) {
 		return 1
 	}
 	log := blackboxlog.New(blackboxlog.Options{})
@@ -139,6 +154,9 @@ func runServe(args []string) int {
 
 // runHealth asks the server in this container; the compose healthcheck runs it.
 func runHealth(args []string) int {
+	if !noArgs("health", args) {
+		return 1
+	}
 	u, err := healthURL(addr())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "✗ health: %v\n", err)
