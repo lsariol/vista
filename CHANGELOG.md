@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.2.0 (2026-11-25)
+## v0.2.0 (2026-12-03)
 
 Vista is easier to work in: it keeps what you're doing through refreshes, opens each project with what's wrong, and sorts, filters and links everything.
 
