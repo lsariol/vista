@@ -51,7 +51,7 @@ func New(src *source.Set, log *slog.Logger, version string) http.Handler {
 	mux.HandleFunc("GET /api/v1/projects/{name}/releases", s.releases)
 	mux.HandleFunc("GET /api/v1/projects/{name}/usage", s.usage)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) {
-		writeError(w, http.StatusNotFound, "No such API path.")
+		s.writeError(w, r, http.StatusNotFound, "No such API path.")
 	})
 	fileServer := http.FileServerFS(files)
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
@@ -78,7 +78,7 @@ func securityHeaders(next http.Handler) http.Handler {
 }
 
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": s.version})
+	s.writeJSON(w, r, http.StatusOK, map[string]string{"status": "ok", "version": s.version})
 }
 
 // rangeParam reads ?range=, defaulting to def.
@@ -96,7 +96,7 @@ const badRange = "range must be 1h, 24h, 7d or 30d."
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	rng, ok := rangeParam(r, "1h")
 	if !ok {
-		writeError(w, http.StatusBadRequest, badRange)
+		s.writeError(w, r, http.StatusBadRequest, badRange)
 		return
 	}
 	ctx := r.Context()
@@ -221,7 +221,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		},
 	)
 	in.SourceStates = orderSources(append(states, appsStatus(in.Apps)))
-	writeJSON(w, http.StatusOK, dashboard.BuildOverview(in))
+	s.writeJSON(w, r, http.StatusOK, dashboard.BuildOverview(in))
 }
 
 // appsStatus is the applications' own reports, which Sonar collects.
@@ -259,7 +259,7 @@ func orderSources(states []source.Status) []source.Status {
 func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 	rng, ok := rangeParam(r, "24h")
 	if !ok {
-		writeError(w, http.StatusBadRequest, badRange)
+		s.writeError(w, r, http.StatusBadRequest, badRange)
 		return
 	}
 	ctx := r.Context()
@@ -299,7 +299,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 		},
 	)
 	in.SourceStates = states[:]
-	writeJSON(w, http.StatusOK, dashboard.BuildActivity(in))
+	s.writeJSON(w, r, http.StatusOK, dashboard.BuildActivity(in))
 }
 
 func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
@@ -323,14 +323,14 @@ func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 			states[1] = st
 		},
 	)
-	writeJSON(w, http.StatusOK, dashboard.BuildIncidents(s.now(), status, spans, states[:]))
+	s.writeJSON(w, r, http.StatusOK, dashboard.BuildIncidents(s.now(), status, spans, states[:]))
 }
 
 // errorCounts is Blackbox's warn and error lines per bucket over a range.
 func (s *Server) errorCounts(w http.ResponseWriter, r *http.Request) {
 	rng, ok := rangeParam(r, "24h")
 	if !ok {
-		writeError(w, http.StatusBadRequest, badRange)
+		s.writeError(w, r, http.StatusBadRequest, badRange)
 		return
 	}
 	v, have, st := s.src.ErrorCounts[rng].Get(r.Context())
@@ -338,7 +338,7 @@ func (s *Server) errorCounts(w http.ResponseWriter, r *http.Request) {
 	if have {
 		errs = dashboard.ErrorsFrom(&v)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"range": rng, "errors": errs, "source": st})
+	s.writeJSON(w, r, http.StatusOK, map[string]any{"range": rng, "errors": errs, "source": st})
 }
 
 func (s *Server) logSources(w http.ResponseWriter, r *http.Request) {
@@ -346,7 +346,7 @@ func (s *Server) logSources(w http.ResponseWriter, r *http.Request) {
 	if v == nil {
 		v = []source.LogSource{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sources": v, "source": st})
+	s.writeJSON(w, r, http.StatusOK, map[string]any{"sources": v, "source": st})
 }
 
 var (
@@ -449,24 +449,24 @@ func parseLogQuery(r *http.Request, now time.Time) (source.LogQuery, error) {
 func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 	q, err := parseLogQuery(r, s.now())
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		s.writeError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	page, err := s.src.SearchLogs(r.Context(), q)
 	if err != nil {
-		s.sourceError(w, "log search", err)
+		s.sourceError(w, r, "log search", err)
 		return
 	}
 	if page.Records == nil {
 		page.Records = []source.LogRecord{}
 	}
-	writeJSON(w, http.StatusOK, page)
+	s.writeJSON(w, r, http.StatusOK, page)
 }
 
 func (s *Server) logContext(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id < 1 {
-		writeError(w, http.StatusBadRequest, "The log line's id must be a positive number.")
+		s.writeError(w, r, http.StatusBadRequest, "The log line's id must be a positive number.")
 		return
 	}
 	side := func(key string) (int, bool) {
@@ -480,74 +480,74 @@ func (s *Server) logContext(w http.ResponseWriter, r *http.Request) {
 	before, ok1 := side("before")
 	after, ok2 := side("after")
 	if !ok1 || !ok2 {
-		writeError(w, http.StatusBadRequest, "before and after must be between 0 and 200.")
+		s.writeError(w, r, http.StatusBadRequest, "before and after must be between 0 and 200.")
 		return
 	}
 	c, err := s.src.LogContext(r.Context(), id, before, after)
 	if err != nil {
-		s.sourceError(w, "log context", err)
+		s.sourceError(w, r, "log context", err)
 		return
 	}
 	if c.Records == nil {
 		c.Records = []source.LogRecord{}
 	}
-	writeJSON(w, http.StatusOK, c)
+	s.writeJSON(w, r, http.StatusOK, c)
 }
 
 func (s *Server) deployment(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id < 1 {
-		writeError(w, http.StatusBadRequest, "The deploy's id must be a positive number.")
+		s.writeError(w, r, http.StatusBadRequest, "The deploy's id must be a positive number.")
 		return
 	}
 	d, err := s.src.Deployment(r.Context(), id)
 	if err != nil {
-		s.sourceError(w, "deployment", err)
+		s.sourceError(w, r, "deployment", err)
 		return
 	}
 	if d.Steps == nil {
 		d.Steps = []source.LighthouseStep{}
 	}
-	writeJSON(w, http.StatusOK, d)
+	s.writeJSON(w, r, http.StatusOK, d)
 }
 
 func (s *Server) releases(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if !namePattern.MatchString(name) {
-		writeError(w, http.StatusBadRequest, "The project must be a plain name.")
+		s.writeError(w, r, http.StatusBadRequest, "The project must be a plain name.")
 		return
 	}
 	rel, err := s.src.Releases(r.Context(), name)
 	if err != nil {
-		s.sourceError(w, "releases", err)
+		s.sourceError(w, r, "releases", err)
 		return
 	}
 	if rel == nil {
 		rel = []source.LighthouseRelease{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"releases": rel})
+	s.writeJSON(w, r, http.StatusOK, map[string]any{"releases": rel})
 }
 
 func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if !namePattern.MatchString(name) {
-		writeError(w, http.StatusBadRequest, "The project must be a plain name.")
+		s.writeError(w, r, http.StatusBadRequest, "The project must be a plain name.")
 		return
 	}
 	rng, ok := rangeParam(r, "24h")
 	if !ok {
-		writeError(w, http.StatusBadRequest, badRange)
+		s.writeError(w, r, http.StatusBadRequest, badRange)
 		return
 	}
 	u, err := s.src.Usage(r.Context(), name, rng)
 	if err != nil {
-		s.sourceError(w, "usage", err)
+		s.sourceError(w, r, "usage", err)
 		return
 	}
 	if u.Services == nil {
 		u.Services = []source.ServiceUsage{}
 	}
-	writeJSON(w, http.StatusOK, u)
+	s.writeJSON(w, r, http.StatusOK, u)
 }
 
 // notFound says what a 404 from each call means.
@@ -558,19 +558,19 @@ var notFound = map[string]string{
 }
 
 // sourceError answers a failed call to a source.
-func (s *Server) sourceError(w http.ResponseWriter, what string, err error) {
+func (s *Server) sourceError(w http.ResponseWriter, r *http.Request, what string, err error) {
 	switch {
 	case errors.Is(err, source.ErrLogsNotConnected), errors.Is(err, source.ErrLighthouseNotConnected), errors.Is(err, source.ErrSonarNotConnected):
-		writeError(w, http.StatusServiceUnavailable, err.Error())
+		s.writeError(w, r, http.StatusServiceUnavailable, err.Error())
 	case errors.Is(err, source.ErrNotFound):
 		msg := notFound[what]
 		if msg == "" {
 			msg = "Not found."
 		}
-		writeError(w, http.StatusNotFound, msg)
+		s.writeError(w, r, http.StatusNotFound, msg)
 	default:
 		s.log.Warn("source call failed", "component", "http", "call", what, "err", err)
-		writeError(w, http.StatusBadGateway, err.Error())
+		s.writeError(w, r, http.StatusBadGateway, err.Error())
 	}
 }
 
@@ -587,13 +587,22 @@ func parallel(fns ...func()) {
 	wg.Wait()
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
+// writeJSON answers v as JSON, or 500 if v can't be encoded.
+func (s *Server) writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		s.log.Error("response not encoded", "component", "http", "path", r.URL.Path, "err", fmt.Errorf("json: %w", err))
+		status, body = http.StatusInternalServerError, []byte(`{"error":"Vista couldn't encode its answer; see its logs."}`)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(v)
+	if _, err := w.Write(append(body, '\n')); err != nil {
+		s.log.Debug("response not written", "component", "http", "path", r.URL.Path, "err", fmt.Errorf("http: %w", err))
+	}
 }
 
-func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
+// writeError answers an error message as JSON.
+func (s *Server) writeError(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	s.writeJSON(w, r, status, map[string]string{"error": msg})
 }

@@ -346,3 +346,12 @@ func TestLogQueryRefusals(t *testing.T) {
 		t.Errorf("too many lines: %d", rec.Code)
 	}
 }
+
+func TestWriteJSONAnswers500WhenItCantEncode(t *testing.T) {
+	s := &Server{log: quiet}
+	rec := httptest.NewRecorder()
+	s.writeJSON(rec, httptest.NewRequest(http.MethodGet, "/api/v1/overview", nil), http.StatusOK, map[string]any{"bad": func() {}})
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "couldn't encode") {
+		t.Errorf("got %d %q", rec.Code, rec.Body.String())
+	}
+}

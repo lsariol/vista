@@ -82,7 +82,10 @@ func errorMessage(body io.Reader, fallback string) string {
 		Error   any    `json:"error"`
 		Message string `json:"message"`
 	}
-	raw, _ := io.ReadAll(io.LimitReader(body, 4096))
+	raw, err := io.ReadAll(io.LimitReader(body, 4096))
+	if err != nil {
+		return fmt.Sprintf("%s (its answer couldn't be read: %v)", fallback, err)
+	}
 	if json.Unmarshal(raw, &e) == nil {
 		msg := e.Message
 		if m, ok := e.Error.(map[string]any); ok && msg == "" {

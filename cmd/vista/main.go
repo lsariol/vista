@@ -147,12 +147,12 @@ func runHealth(args []string) int {
 	client := http.Client{Timeout: 3 * time.Second}
 	resp, err := client.Get(u)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "✗ health: %v\n", err)
+		fmt.Fprintf(os.Stderr, "✗ health: nothing answered at %s: check that \"vista serve\" runs with the same VISTA_ADDR, and read its logs (%v)\n", u, err)
 		return 1
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		fmt.Fprintf(os.Stderr, "✗ health: the server answered %s\n", resp.Status)
+		fmt.Fprintf(os.Stderr, "✗ health: %s answered %s; read the server's logs\n", u, resp.Status)
 		return 1
 	}
 	return 0
