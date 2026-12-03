@@ -1,9 +1,4 @@
-// Package access lets through only requests signed in by Cloudflare Access.
-//
-// Cloudflare Access sits in front of Vista's hostname: it signs the visitor in,
-// then forwards the request with a JWT in the Cf-Access-Jwt-Assertion header.
-// Vista checks that token itself as well, so a request that reaches it some
-// other way (another container on the network, a misrouted hostname) gets nothing.
+// Package access checks each request's Cloudflare Access token, so one that bypasses Access gets nothing.
 package access
 
 import (
@@ -50,13 +45,13 @@ type Verifier struct {
 	triedAt   time.Time
 }
 
-// NewVerifier returns a Verifier for the team <team>.cloudflareaccess.com and
-// the application whose audience tag is aud.
+// NewVerifier returns a Verifier for <team>.cloudflareaccess.com and the application tagged aud.
 func NewVerifier(team, aud string) *Verifier {
 	issuer := "https://" + team + ".cloudflareaccess.com"
 	return newVerifier(issuer, issuer+"/cdn-cgi/access/certs", aud, &http.Client{Timeout: 5 * time.Second})
 }
 
+// newVerifier is NewVerifier with the issuer, keys address and client given, for tests.
 func newVerifier(issuer, certsURL, aud string, client *http.Client) *Verifier {
 	return &Verifier{issuer: issuer, certsURL: certsURL, audience: aud, client: client, now: time.Now}
 }
@@ -124,8 +119,7 @@ func (v *Verifier) Verify(ctx context.Context, token string) (Identity, error) {
 	return Identity{Email: claims.Email}, nil
 }
 
-// key returns the signing key kid, fetching Cloudflare's keys when they're old
-// or don't include it.
+// key returns the signing key kid, refetching Cloudflare's keys when they're old or lack it.
 func (v *Verifier) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -150,6 +144,7 @@ func (v *Verifier) key(ctx context.Context, kid string) (*rsa.PublicKey, error) 
 	return nil, fmt.Errorf("the token's key %q isn't one of Cloudflare's current keys", kid)
 }
 
+// fetchKeys reads Cloudflare's current RSA signing keys by key ID.
 func (v *Verifier) fetchKeys(ctx context.Context) (map[string]*rsa.PublicKey, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.certsURL, nil)
 	if err != nil {
@@ -192,8 +187,7 @@ func (v *Verifier) fetchKeys(ctx context.Context) (map[string]*rsa.PublicKey, er
 	return keys, nil
 }
 
-// Middleware lets a request through only with a valid token. Paths in open
-// (the health check) need none.
+// Middleware lets a request through only with a valid token, except on the open paths.
 func (v *Verifier) Middleware(log *slog.Logger, open map[string]bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if open[r.URL.Path] {
@@ -228,6 +222,7 @@ func (v *Verifier) Middleware(log *slog.Logger, open map[string]bool, next http.
 // audience is the aud claim, which is a string or a list of strings.
 type audience []string
 
+// UnmarshalJSON reads aud as one string or a list.
 func (a *audience) UnmarshalJSON(b []byte) error {
 	var one string
 	if err := json.Unmarshal(b, &one); err == nil {
@@ -242,6 +237,7 @@ func (a *audience) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// has reports whether want is one of the audiences.
 func (a audience) has(want string) bool {
 	for _, s := range a {
 		if s == want {
@@ -251,6 +247,7 @@ func (a audience) has(want string) bool {
 	return false
 }
 
+// decodeSegment decodes one base64url JSON part of a JWT.
 func decodeSegment(seg string, into any) error {
 	raw, err := base64.RawURLEncoding.DecodeString(seg)
 	if err != nil {

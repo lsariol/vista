@@ -24,6 +24,7 @@ const (
 	testAUD    = "aud-tag"
 )
 
+// fixture is a signing key, a Verifier that trusts it, and a fixed clock.
 type fixture struct {
 	key     *rsa.PrivateKey
 	fetches atomic.Int32
@@ -31,6 +32,7 @@ type fixture struct {
 	now     time.Time
 }
 
+// newFixture serves a new key as Cloudflare's and returns a Verifier for it.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -52,6 +54,7 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
+// token signs header and claims with the fixture's key.
 func (f *fixture) token(t *testing.T, header, claims map[string]any) string {
 	t.Helper()
 	enc := func(v any) string {
@@ -70,6 +73,7 @@ func (f *fixture) token(t *testing.T, header, claims map[string]any) string {
 	return signed + "." + base64.RawURLEncoding.EncodeToString(sig)
 }
 
+// claims are a valid token's claims, for a test to change.
 func (f *fixture) claims() map[string]any {
 	return map[string]any{
 		"iss": testIssuer, "aud": []string{testAUD}, "email": "owner@example.com",
@@ -79,6 +83,7 @@ func (f *fixture) claims() map[string]any {
 
 var goodHeader = map[string]any{"alg": "RS256", "kid": "k1"}
 
+// TestVerifyAcceptsAValidToken checks that a valid token gives the email it was issued to.
 func TestVerifyAcceptsAValidToken(t *testing.T) {
 	f := newFixture(t)
 	id, err := f.v.Verify(context.Background(), f.token(t, goodHeader, f.claims()))
@@ -97,6 +102,7 @@ func TestVerifyAcceptsAValidToken(t *testing.T) {
 	}
 }
 
+// TestVerifyAcceptsAStringAudience accepts aud as a single string.
 func TestVerifyAcceptsAStringAudience(t *testing.T) {
 	f := newFixture(t)
 	c := f.claims()
@@ -106,6 +112,7 @@ func TestVerifyAcceptsAStringAudience(t *testing.T) {
 	}
 }
 
+// TestVerifyRefuses refuses each kind of bad token.
 func TestVerifyRefuses(t *testing.T) {
 	f := newFixture(t)
 	other, _ := rsa.GenerateKey(rand.Reader, 2048)
@@ -169,6 +176,7 @@ func TestVerifyRefuses(t *testing.T) {
 	}
 }
 
+// TestUnknownKeyRefetchIsRateLimited fetches the keys once for repeated unknown key IDs.
 func TestUnknownKeyRefetchIsRateLimited(t *testing.T) {
 	f := newFixture(t)
 	tok := f.token(t, map[string]any{"alg": "RS256", "kid": "k9"}, f.claims())
@@ -185,6 +193,7 @@ func TestUnknownKeyRefetchIsRateLimited(t *testing.T) {
 	}
 }
 
+// TestMiddleware lets the open paths through and refuses requests without a valid token.
 func TestMiddleware(t *testing.T) {
 	f := newFixture(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))

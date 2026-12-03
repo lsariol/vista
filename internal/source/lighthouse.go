@@ -7,9 +7,7 @@ import (
 	"time"
 )
 
-// LighthouseProject is one project in Lighthouse's GET /v1/projects. State
-// is Lighthouse's own word for it: ok, failing, broken, stopped or
-// not_deployed.
+// LighthouseProject is one project in Lighthouse's GET /v1/projects, with Lighthouse's own state.
 type LighthouseProject struct {
 	Name            string     `json:"name"`
 	ComposeProject  *string    `json:"compose_project"`
@@ -25,8 +23,7 @@ type LighthouseProject struct {
 	LastCheckedAt   *time.Time `json:"last_checked_at"`
 }
 
-// Key is the name the project goes by in Sonar and Blackbox: its compose
-// project, or Lighthouse's name before its first deploy.
+// Key is the project's name in Sonar and Blackbox: its compose project, or Lighthouse's name before a deploy.
 func (p LighthouseProject) Key() string {
 	if p.ComposeProject != nil && *p.ComposeProject != "" {
 		return *p.ComposeProject
@@ -78,6 +75,7 @@ type LighthouseRelease struct {
 // deploymentLimit is the most deploys Vista reads for one range.
 const deploymentLimit = 500
 
+// lighthouseProjects reads every project Lighthouse knows.
 func lighthouseProjects(c *apiClient) func(context.Context) ([]LighthouseProject, error) {
 	return func(ctx context.Context) ([]LighthouseProject, error) {
 		var a struct {
@@ -88,6 +86,7 @@ func lighthouseProjects(c *apiClient) func(context.Context) ([]LighthouseProject
 	}
 }
 
+// lighthouseDeployments reads the deploys over the window up to now.
 func lighthouseDeployments(c *apiClient, window time.Duration) func(context.Context) ([]LighthouseDeployment, error) {
 	return func(ctx context.Context) ([]LighthouseDeployment, error) {
 		to := time.Now().UTC()

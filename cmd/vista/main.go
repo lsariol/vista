@@ -1,5 +1,4 @@
-// Command vista is Spark's read-only dashboard. One binary runs the server or
-// one small operator command, picked by the first argument.
+// Command vista is Spark's read-only dashboard: the server and a few operator commands.
 package main
 
 import (
@@ -28,6 +27,7 @@ type command struct {
 
 var commands []command
 
+// init fills the command table, which runHelp reads.
 func init() {
 	commands = []command{
 		{"serve", "Run the dashboard (what the compose file starts)", "vista serve", "vista serve", runServe},
@@ -37,6 +37,7 @@ func init() {
 	}
 }
 
+// main runs the command named by the first argument.
 func main() {
 	args := os.Args[1:]
 	if len(args) == 0 {
@@ -51,6 +52,7 @@ func main() {
 	os.Exit(1)
 }
 
+// runHelp lists the commands, or shows one command's usage.
 func runHelp(args []string) int {
 	if len(args) > 1 {
 		fmt.Fprintln(os.Stderr, "! help takes at most one command.\nUsage: vista help [command]")
@@ -73,6 +75,7 @@ func runHelp(args []string) int {
 	return 0
 }
 
+// runVersion prints the version.
 func runVersion(args []string) int {
 	if !noArgs("version", args) {
 		return 1
@@ -176,8 +179,7 @@ func runHealth(args []string) int {
 	return 0
 }
 
-// healthURL is the health check's address on this machine for a listen
-// address: a wildcard or missing host is asked through localhost.
+// healthURL is the local health check address for a listen address; a wildcard host becomes localhost.
 func healthURL(listen string) (string, error) {
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil || port == "" {

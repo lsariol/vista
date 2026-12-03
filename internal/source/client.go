@@ -25,6 +25,7 @@ type apiClient struct {
 	http     *http.Client
 }
 
+// newAPIClient returns a client for one service's API.
 func newAPIClient(service, base, token, tokenKey string) *apiClient {
 	return &apiClient{service: service, base: base, token: token, tokenKey: tokenKey,
 		http: &http.Client{Timeout: 10 * time.Second}} // callers set tighter deadlines

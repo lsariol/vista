@@ -89,6 +89,7 @@ func fakeSources(t *testing.T) (*httptest.Server, *[]string) {
 	return srv, &seen
 }
 
+// newTestHandler is Vista's handler, reading the fake sources when connected.
 func newTestHandler(t *testing.T, connected bool) (http.Handler, *[]string) {
 	cfg := config.Config{Env: "dev", Version: "v9.9.9"}
 	var seen *[]string
@@ -102,12 +103,14 @@ func newTestHandler(t *testing.T, connected bool) (http.Handler, *[]string) {
 	return New(source.NewSet(cfg, quiet), quiet, cfg.Version), seen
 }
 
+// get serves a GET request for path.
 func get(h http.Handler, path string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 	return rec
 }
 
+// TestHealthAndPage serves the health check and the page.
 func TestHealthAndPage(t *testing.T) {
 	h, _ := newTestHandler(t, false)
 	rec := get(h, "/healthz")
@@ -131,6 +134,7 @@ func TestHealthAndPage(t *testing.T) {
 	}
 }
 
+// TestOverviewWithoutSources answers the Overview with every source not connected.
 func TestOverviewWithoutSources(t *testing.T) {
 	h, _ := newTestHandler(t, false)
 	rec := get(h, "/api/v1/overview")
@@ -161,6 +165,7 @@ func TestOverviewWithoutSources(t *testing.T) {
 	}
 }
 
+// TestOverviewWithSources builds the Overview from every source.
 func TestOverviewWithSources(t *testing.T) {
 	h, _ := newTestHandler(t, true)
 	rec := get(h, "/api/v1/overview?range=1h")
@@ -238,6 +243,7 @@ func TestOverviewWithSources(t *testing.T) {
 	}
 }
 
+// TestLighthouseDeployAndReleases serves a deploy's steps and a project's releases.
 func TestLighthouseDeployAndReleases(t *testing.T) {
 	h, _ := newTestHandler(t, true)
 	rec := get(h, "/api/v1/deployments/7")
@@ -266,6 +272,7 @@ func TestLighthouseDeployAndReleases(t *testing.T) {
 	}
 }
 
+// TestErrorCounts serves Blackbox's error counts for a range.
 func TestErrorCounts(t *testing.T) {
 	h, _ := newTestHandler(t, true)
 	rec := get(h, "/api/v1/error-counts?range=24h")
@@ -281,6 +288,7 @@ func TestErrorCounts(t *testing.T) {
 	}
 }
 
+// TestIncidentsAndUsage serves the Incidents page and a project's resource use.
 func TestIncidentsAndUsage(t *testing.T) {
 	h, seen := newTestHandler(t, true)
 	rec := get(h, "/api/v1/incidents")
@@ -304,6 +312,7 @@ func TestIncidentsAndUsage(t *testing.T) {
 	}
 }
 
+// TestLogSearchPassesCheckedParameters passes a checked log search on to Blackbox.
 func TestLogSearchPassesCheckedParameters(t *testing.T) {
 	h, seen := newTestHandler(t, true)
 	rec := get(h, "/api/v1/logs?project=lys&level=error&q=time%20out&range=24h&limit=50")
@@ -324,6 +333,7 @@ func TestLogSearchPassesCheckedParameters(t *testing.T) {
 	}
 }
 
+// TestLogQueryRefusals refuses each kind of bad log search.
 func TestLogQueryRefusals(t *testing.T) {
 	now := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 	bad := []string{
@@ -347,6 +357,7 @@ func TestLogQueryRefusals(t *testing.T) {
 	}
 }
 
+// TestWriteJSONAnswers500WhenItCantEncode answers 500 for a value JSON can't encode.
 func TestWriteJSONAnswers500WhenItCantEncode(t *testing.T) {
 	s := &Server{log: quiet}
 	rec := httptest.NewRecorder()

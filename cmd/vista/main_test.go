@@ -2,6 +2,7 @@ package main
 
 import "testing"
 
+// TestHealthURL asks wildcard hosts through localhost and refuses addresses without a port.
 func TestHealthURL(t *testing.T) {
 	for _, tc := range []struct{ listen, want string }{
 		{":3010", "http://localhost:3010/healthz"},
@@ -23,6 +24,7 @@ func TestHealthURL(t *testing.T) {
 	}
 }
 
+// TestCommandsRefuseStrayArguments checks that every command exits 1 on arguments it doesn't take.
 func TestCommandsRefuseStrayArguments(t *testing.T) {
 	for _, run := range []func([]string) int{runVersion, runHealth, runServe} {
 		if code := run([]string{"extra"}); code != 1 {

@@ -1,7 +1,4 @@
-// Package dashboard arranges the sources' answers for Vista's pages. It
-// judges nothing itself: states, conditions and counts are what Sonar and
-// Blackbox report. What it adds is presentation (order, grouping) and the
-// rule that an answer it doesn't have is shown as unknown.
+// Package dashboard arranges the sources' answers for Vista's pages, judging nothing itself.
 package dashboard
 
 import (
@@ -40,10 +37,10 @@ func fromSonar(s string) Health {
 	return Unknown
 }
 
-// infrastructure are the projects Spark itself runs on, in the order they're
-// listed. Sonar's group label decides for a project that carries it.
+// infrastructure lists the projects Spark runs on, for projects without Sonar's group label.
 var infrastructure = []string{"sparkdb", "cove", "lighthouse", "cloudflared", "sonar", "blackbox"}
 
+// isInfrastructure follows Sonar's group label, or the built-in list without one.
 func isInfrastructure(name string, group *string) bool {
 	if group != nil {
 		return *group == "infrastructure"
@@ -99,8 +96,7 @@ type DeployState struct {
 	LastErrorAt *time.Time `json:"last_error_at"`
 }
 
-// Deploy is one deploy: Lighthouse's record when Lighthouse answers, or the
-// container swap Sonar saw when it doesn't.
+// Deploy is Lighthouse's record of a deploy, or the container swap Sonar saw without Lighthouse.
 type Deploy struct {
 	Source  string    `json:"source"`       // Lighthouse or Sonar
 	ID      int64     `json:"id,omitempty"` // Lighthouse's id, for its steps
@@ -116,6 +112,7 @@ type Deploy struct {
 	Trigger string    `json:"trigger,omitempty"`
 }
 
+// deployFrom is a container swap Sonar saw, as a Deploy.
 func deployFrom(u source.SonarUpdate) Deploy {
 	return Deploy{Source: "Sonar", Project: u.Project, Started: u.Started, Ended: u.Ended, Seconds: u.Seconds, From: u.From, To: u.To, Outcome: u.Outcome}
 }
@@ -123,6 +120,7 @@ func deployFrom(u source.SonarUpdate) Deploy {
 // lighthouseOutcome names Lighthouse's statuses the way Vista shows outcomes.
 var lighthouseOutcome = map[string]string{"succeeded": "ok", "failed": "failed", "rolled_back": "rolled back"}
 
+// deployFromLighthouse is Lighthouse's deploy record, as a Deploy.
 func deployFromLighthouse(d source.LighthouseDeployment) Deploy {
 	out := Deploy{Source: "Lighthouse", ID: d.ID, Project: d.Project, Started: d.StartedAt, Ended: d.FinishedAt,
 		Seconds: int(d.FinishedAt.Sub(d.StartedAt).Seconds()), To: d.Version, Outcome: lighthouseOutcome[d.Status],
@@ -137,8 +135,7 @@ func deployFromLighthouse(d source.LighthouseDeployment) Deploy {
 	return out
 }
 
-// pickDeploys is Lighthouse's records when Lighthouse answered, otherwise
-// the swaps Sonar saw; oldest first either way.
+// pickDeploys is Lighthouse's records when it answered, otherwise Sonar's swaps, oldest first.
 func pickDeploys(lh []source.LighthouseDeployment, lhKnown bool, sonar *source.SonarHost) []Deploy {
 	out := []Deploy{}
 	switch {
@@ -199,8 +196,7 @@ type Attention struct {
 
 var levelRank = map[string]int{"down": 0, "degraded": 1, "unknown": 2, "warn": 3, "info": 4}
 
-// Infra is one infrastructure project as Sonar reports it. Reported is false
-// when Sonar's answer doesn't include it.
+// Infra is one infrastructure project's state; Reported is false when Sonar leaves it out.
 type Infra struct {
 	Name     string  `json:"name"`
 	State    Health  `json:"state"`
@@ -208,8 +204,7 @@ type Infra struct {
 	Reported bool    `json:"reported"`
 }
 
-// Spark is the server's own health, apart from the apps, as Sonar's
-// conditions report it. Reasons say why it's unknown.
+// Spark is the server's own health from Sonar's conditions, with the reasons when it's unknown.
 type Spark struct {
 	State      Health             `json:"state"`
 	Reasons    []string           `json:"reasons"`
@@ -291,8 +286,7 @@ type Overview struct {
 	Errors       *Errors                `json:"errors"` // nil when Blackbox can't be read
 }
 
-// Inputs are the sources' answers for one Overview. A nil pointer is a
-// source with no answer; its Status says why.
+// Inputs are the sources' answers for one Overview; a nil pointer is a source with no answer.
 type Inputs struct {
 	Now          time.Time
 	Range        string
@@ -442,6 +436,7 @@ func BuildOverview(in Inputs) Overview {
 	return o
 }
 
+// monitoring names how Sonar judges a project: an outside check or its containers.
 func monitoring(evidence string) string {
 	if evidence == "checked" {
 		return "outside check"
@@ -464,6 +459,7 @@ func stateRank(h Health) int {
 	return 4
 }
 
+// buildHost is the host's latest reading and history, with the range's deploys.
 func buildHost(in Inputs) Host {
 	h := Host{Range: in.Range, Points: []source.HostPoint{}, Network: []source.NetSeries{}}
 	h.Deploys = pickDeploys(in.Deploys, in.DeploysKnown, in.History)
@@ -555,10 +551,10 @@ func buildContainers(p *source.SonarProjects) []Container {
 	return out
 }
 
-// buildErrors is Blackbox's counts and repeated errors, nil without counts.
 // ErrorsFrom is Blackbox's counts for a range, without the repeated errors.
 func ErrorsFrom(counts *source.ErrorCounts) *Errors { return buildErrors(counts, nil) }
 
+// buildErrors is Blackbox's counts and repeated errors, nil without counts.
 func buildErrors(counts *source.ErrorCounts, groups *source.ErrorGroups) *Errors {
 	if counts == nil {
 		return nil
@@ -579,8 +575,7 @@ func buildErrors(counts *source.ErrorCounts, groups *source.ErrorGroups) *Errors
 	return e
 }
 
-// buildInfra lists every infrastructure project with the state Sonar
-// reports for it, or as not reported.
+// buildInfra lists every infrastructure project with Sonar's state for it, or as not reported.
 func buildInfra(projects []Project) []Infra {
 	byName := map[string]Project{}
 	for _, p := range projects {
@@ -606,8 +601,7 @@ func buildInfra(projects []Project) []Infra {
 // sparkStates maps Sonar's word for Spark onto Vista's.
 var sparkStates = map[string]Health{"ok": Healthy, "warning": Degraded, "critical": Down}
 
-// buildSpark is Spark's state as Sonar's conditions report it, or unknown
-// with the reason when they can't be trusted. Vista doesn't guess it.
+// buildSpark is Spark's state from Sonar's conditions, or unknown with why they can't be trusted.
 func buildSpark(in Inputs) Spark {
 	s := Spark{State: Unknown, Reasons: []string{}, Conditions: []source.Condition{}, Collectors: []source.Collector{}}
 	c := in.Conditions
@@ -634,6 +628,7 @@ func buildSpark(in Inputs) Spark {
 	return s
 }
 
+// buildAttention lists what needs a look, most serious first.
 func buildAttention(in Inputs, o Overview) []Attention {
 	var out []Attention
 	add := func(a Attention) { out = append(out, a) }
@@ -722,8 +717,7 @@ func buildAttention(in Inputs, o Overview) []Attention {
 	return out
 }
 
-// mergeSources keeps one status per source: the worst of its caches, and of
-// equally bad ones the most recently checked.
+// mergeSources keeps each source's worst cache status, the most recently checked among equals.
 func mergeSources(all []source.Status) []source.Status {
 	rank := map[source.State]int{source.Unavailable: 0, source.Stale: 1, source.NotConnected: 2, source.OK: 3}
 	byID := map[string]source.Status{}
@@ -751,6 +745,7 @@ func later(a, b *time.Time) bool {
 	return a != nil && (b == nil || a.After(*b))
 }
 
+// versionChange describes a deploy's change of version.
 func versionChange(from, to *string) string {
 	f, t := "an unknown version", "an unknown version"
 	if from != nil {
@@ -765,6 +760,7 @@ func versionChange(from, to *string) string {
 	return "From " + f + " to " + t + "."
 }
 
+// plural is n with the singular or plural noun.
 func plural(n int, one, many string) string {
 	if n == 1 {
 		return "1 " + one

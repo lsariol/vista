@@ -120,8 +120,7 @@ func BuildActivity(in ActivityInputs) Activity {
 	return a
 }
 
-// logsLink is the Logs page for a project between two times, in UTC and
-// escaped, since a "+" in an offset would read back as a space.
+// logsLink is the Logs page for a project between two times, in UTC and escaped.
 func logsLink(project string, from, to time.Time) string {
 	q := url.Values{"project": {project}, "from": {from.UTC().Format(time.RFC3339)}, "to": {to.UTC().Format(time.RFC3339)}}
 	return "#/logs?" + q.Encode()
@@ -155,6 +154,7 @@ func millis(ms int) string {
 	return fmt.Sprintf("%.1f s", float64(ms)/1000)
 }
 
+// minutes is a number of minutes in words.
 func minutes(m int) string {
 	switch {
 	case m < 1:
@@ -167,6 +167,7 @@ func minutes(m int) string {
 	return fmt.Sprintf("%.1f days", float64(m)/1440)
 }
 
+// gapKind describes a kind of Blackbox gap in words.
 func gapKind(k string) string {
 	switch k {
 	case "container_removed":

@@ -7,8 +7,7 @@ import (
 	"time"
 )
 
-// SonarProjects is Sonar's GET /v1/monitor/projects: each project's group,
-// services, containers and outside checks.
+// SonarProjects is Sonar's GET /v1/monitor/projects: groups, services, containers and checks.
 type SonarProjects struct {
 	GeneratedAt *time.Time       `json:"generated_at"`
 	Fresh       bool             `json:"fresh"`
@@ -153,8 +152,7 @@ type CheckCause struct {
 	Slowest   *SlowestCheck `json:"slowest"` // nil when none was timed
 }
 
-// SlowestCheck is a span's slowest answer and where its time went: looking
-// up the address and connecting are the network, waiting is the site.
+// SlowestCheck is a span's slowest answer, with the time each phase took.
 type SlowestCheck struct {
 	At        time.Time `json:"at"`
 	Ms        int       `json:"ms"`
@@ -347,8 +345,7 @@ type AppChange struct {
 	Message string    `json:"message"`
 }
 
-// TrafficRange maps Vista's range onto the shortest traffic range that
-// covers it: Cloudflare's data starts at 24 hours.
+// TrafficRange is the shortest traffic range covering r, since Cloudflare's data starts at 24 hours.
 func TrafficRange(r string) string {
 	if r == "1h" {
 		return "24h"
@@ -359,6 +356,7 @@ func TrafficRange(r string) string {
 // appDays is how many days of app counters Vista asks for.
 const appDays = 30
 
+// sonarGet reads one of Sonar's monitor answers at path.
 func sonarGet[T any](path string, q url.Values) func(*apiClient) func(context.Context) (T, error) {
 	return func(c *apiClient) func(context.Context) (T, error) {
 		return func(ctx context.Context) (T, error) {
@@ -377,16 +375,17 @@ var (
 	sonarApps       = sonarGet[SonarApps]("/v1/monitor/apps", url.Values{"days": {strconv.Itoa(appDays)}})
 )
 
+// sonarStates reads Sonar's state changes over range r.
 func sonarStates(r string) func(*apiClient) func(context.Context) (SonarStates, error) {
 	return sonarGet[SonarStates]("/v1/monitor/states", url.Values{"range": {r}})
 }
 
+// sonarTraffic reads Sonar's traffic per site over range r.
 func sonarTraffic(r string) func(*apiClient) func(context.Context) (SonarTraffic, error) {
 	return sonarGet[SonarTraffic]("/v1/monitor/traffic", url.Values{"range": {r}})
 }
 
-// ErrorCounts is Blackbox's GET /v1/stats/errors: warn and error lines per
-// project per bucket, only non-empty buckets.
+// ErrorCounts is Blackbox's GET /v1/stats/errors: warn and error lines per project per bucket.
 type ErrorCounts struct {
 	From    time.Time     `json:"from"`
 	To      time.Time     `json:"to"`
@@ -416,8 +415,7 @@ type ErrorGroups struct {
 	TotalGroups int64        `json:"total_groups"`
 }
 
-// ErrorGroup is the lines of one service and level that share a fingerprint.
-// Fingerprint and NewestMessage are untrusted text.
+// ErrorGroup is one service's lines of a level that share a fingerprint, which is untrusted text.
 type ErrorGroup struct {
 	Fingerprint   string    `json:"fingerprint"`
 	Project       *string   `json:"project"`
@@ -439,6 +437,7 @@ func statsWindow(window time.Duration) url.Values {
 	return url.Values{"from": {to.Add(-window).Format(time.RFC3339)}, "to": {to.Format(time.RFC3339)}}
 }
 
+// blackboxErrorCounts reads Blackbox's error counts over the window up to now.
 func blackboxErrorCounts(window time.Duration) func(*apiClient) func(context.Context) (ErrorCounts, error) {
 	return func(c *apiClient) func(context.Context) (ErrorCounts, error) {
 		return func(ctx context.Context) (ErrorCounts, error) {
@@ -454,6 +453,7 @@ func blackboxErrorCounts(window time.Duration) func(*apiClient) func(context.Con
 	}
 }
 
+// blackboxErrorGroups reads Blackbox's repeated errors over the window up to now.
 func blackboxErrorGroups(window time.Duration) func(*apiClient) func(context.Context) (ErrorGroups, error) {
 	return func(c *apiClient) func(context.Context) (ErrorGroups, error) {
 		return func(ctx context.Context) (ErrorGroups, error) {

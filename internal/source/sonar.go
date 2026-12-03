@@ -7,8 +7,7 @@ import (
 	"time"
 )
 
-// SonarStatus is Sonar's GET /v1/monitor/status: every project's state,
-// version and uptime, the ones its public answer leaves out too.
+// SonarStatus is Sonar's GET /v1/monitor/status: every project's state, version and uptime.
 type SonarStatus struct {
 	GeneratedAt *time.Time `json:"generated_at"`
 	Fresh       bool       `json:"fresh"`
@@ -31,8 +30,7 @@ type SonarProject struct {
 	Days       []SonarDay `json:"days"`
 }
 
-// Uptime is a percentage with how much of the window was observed. Pct is
-// nil under half coverage.
+// Uptime is a percentage and how much of the window was observed; Pct is nil under half coverage.
 type Uptime struct {
 	Pct         *float64 `json:"pct"`
 	CoveragePct float64  `json:"coverage_pct"`
@@ -50,8 +48,7 @@ type SonarDay struct {
 	DownMinutes     int      `json:"down_minutes"`
 }
 
-// SonarHost is Sonar's GET /v1/monitor/host: the host now and over a range,
-// network traffic per interface, and every project's deploys.
+// SonarHost is Sonar's GET /v1/monitor/host: the host now and over a range, with deploys.
 type SonarHost struct {
 	Range         string        `json:"range"`
 	From          time.Time     `json:"from"`
@@ -128,8 +125,7 @@ type HostPoint struct {
 	DiskTotalBytes *int64    `json:"disk_total_bytes"`
 }
 
-// Spread is a bucket's average, minimum and maximum, and its lowest and
-// highest one-minute average (nil before Sonar v0.3.1).
+// Spread is a bucket's average and extremes, and its lowest and highest one-minute averages.
 type Spread struct {
 	Avg       float64  `json:"avg"`
 	Min       float64  `json:"min"`
@@ -176,6 +172,7 @@ func RangeDuration(r string) (time.Duration, bool) {
 // statusDays is how many days of project history Vista asks for.
 const statusDays = 90
 
+// sonarStatus reads every project's state and history.
 func sonarStatus(c *apiClient) func(context.Context) (SonarStatus, error) {
 	return func(ctx context.Context) (SonarStatus, error) {
 		var s SonarStatus
@@ -184,6 +181,7 @@ func sonarStatus(c *apiClient) func(context.Context) (SonarStatus, error) {
 	}
 }
 
+// sonarHost reads the host now and over range r.
 func sonarHost(c *apiClient, r string) func(context.Context) (SonarHost, error) {
 	return func(ctx context.Context) (SonarHost, error) {
 		var h SonarHost

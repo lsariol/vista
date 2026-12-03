@@ -1,6 +1,4 @@
-// Package source reads the services Vista shows: Sonar, Blackbox and the
-// health endpoints of the infrastructure. Each answer comes with the state of
-// its source, so the dashboard never shows missing data as zero or healthy.
+// Package source reads Sonar, Blackbox and Lighthouse, giving each answer with its source's state.
 package source
 
 import (
@@ -33,8 +31,7 @@ type Status struct {
 // fetchTimeout bounds one call to a source.
 const fetchTimeout = 5 * time.Second
 
-// Cached fetches a value at most once per ttl and keeps the last good one
-// when a fetch fails. Concurrent callers share one fetch.
+// Cached fetches a value at most once per ttl, shares the fetch, and keeps the last good value.
 type Cached[T any] struct {
 	id, name string
 	ttl      time.Duration
@@ -51,8 +48,7 @@ type Cached[T any] struct {
 	lastErr   error
 }
 
-// NewCached returns a cache over fetch. A nil fetch is a source Vista can't
-// read; missing says why.
+// NewCached returns a cache over fetch; a nil fetch is a source Vista can't read, for the reason missing.
 func NewCached[T any](id, name string, ttl time.Duration, fetch func(context.Context) (T, error), missing string, log *slog.Logger) *Cached[T] {
 	return &Cached[T]{id: id, name: name, ttl: ttl, fetch: fetch, missing: missing, log: log, now: time.Now}
 }
@@ -67,8 +63,7 @@ func (c *Cached[T]) Get(ctx context.Context) (T, bool, Status) {
 	}
 	now := c.now()
 	if c.checkedAt.IsZero() || now.Sub(c.checkedAt) >= c.ttl {
-		// The fetch outlives a cancelled request, so one closed tab doesn't
-		// count as the source failing.
+		// Outlives a cancelled request, so a closed tab doesn't count as the source failing.
 		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fetchTimeout)
 		v, err := c.fetch(fctx)
 		cancel()
@@ -89,6 +84,7 @@ func (c *Cached[T]) Get(ctx context.Context) (T, bool, Status) {
 	return c.value, c.have, c.status()
 }
 
+// status is the source's state after the last fetch.
 func (c *Cached[T]) status() Status {
 	s := Status{ID: c.id, Name: c.name, State: OK}
 	if !c.checkedAt.IsZero() {

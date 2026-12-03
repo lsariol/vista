@@ -11,8 +11,7 @@ import (
 	"github.com/lsariol/vista/internal/config"
 )
 
-// Set is every source Vista reads, each behind a short cache. Vista asks
-// only when a page does; it collects nothing on its own.
+// Set is every source Vista reads, each behind a short cache and asked only when a page asks.
 type Set struct {
 	SonarStatus    *Cached[SonarStatus]
 	SonarHost      map[string]*Cached[SonarHost] // by range

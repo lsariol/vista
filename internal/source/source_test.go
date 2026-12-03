@@ -14,6 +14,7 @@ import (
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
+// TestCachedKeepsTheLastGoodAnswer keeps the last answer, marked stale, when a fetch fails.
 func TestCachedKeepsTheLastGoodAnswer(t *testing.T) {
 	now := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 	calls, fail := 0, false
@@ -47,6 +48,7 @@ func TestCachedKeepsTheLastGoodAnswer(t *testing.T) {
 	}
 }
 
+// TestCachedWithoutAnAnswerIsUnavailable marks a source with no answer yet as unavailable.
 func TestCachedWithoutAnAnswerIsUnavailable(t *testing.T) {
 	c := NewCached("x", "X", time.Second, func(context.Context) (int, error) { return 0, errors.New("down") }, "", quiet)
 	_, have, st := c.Get(context.Background())
@@ -55,6 +57,7 @@ func TestCachedWithoutAnAnswerIsUnavailable(t *testing.T) {
 	}
 }
 
+// TestCachedNotConnected marks a source without settings as not connected.
 func TestCachedNotConnected(t *testing.T) {
 	c := NewCached[int]("x", "X", time.Second, nil, "Set X_URL.", quiet)
 	_, have, st := c.Get(context.Background())
@@ -63,6 +66,7 @@ func TestCachedNotConnected(t *testing.T) {
 	}
 }
 
+// TestClientErrorsSayHowToFix checks that each refusal's message says how to fix it.
 func TestClientErrorsSayHowToFix(t *testing.T) {
 	cases := []struct {
 		status int
@@ -95,6 +99,7 @@ func TestClientErrorsSayHowToFix(t *testing.T) {
 	}
 }
 
+// TestUnreachableSource says where Vista looked for a source that doesn't answer.
 func TestUnreachableSource(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	url := srv.URL
