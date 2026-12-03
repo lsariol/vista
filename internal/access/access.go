@@ -216,7 +216,9 @@ func (v *Verifier) Middleware(log *slog.Logger, open map[string]bool, next http.
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
 			w.WriteHeader(http.StatusForbidden)
-			io.WriteString(w, "Vista is private. Sign in through Cloudflare Access at its address.\n")
+			if _, err := io.WriteString(w, "Vista is private. Sign in through Cloudflare Access at its address.\n"); err != nil {
+				log.Debug("response not written", "component", "access", "path", r.URL.Path, "err", fmt.Errorf("http: %w", err))
+			}
 			return
 		}
 		next.ServeHTTP(w, r)
