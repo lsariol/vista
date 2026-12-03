@@ -69,7 +69,9 @@ func main() {
 // writeJSON answers v as JSON.
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(v)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("devsources: answer not written: %v", err)
+	}
 }
 
 // status is Sonar's /v1/status, or Blackbox's when called without days.
