@@ -22,3 +22,14 @@ func TestHealthURL(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandsRefuseStrayArguments(t *testing.T) {
+	for _, run := range []func([]string) int{runVersion, runHealth, runServe} {
+		if code := run([]string{"extra"}); code != 1 {
+			t.Errorf("exit %d with a stray argument; want 1", code)
+		}
+	}
+	if code := runHelp([]string{"serve", "extra"}); code != 1 {
+		t.Errorf("help exit %d with two arguments; want 1", code)
+	}
+}
