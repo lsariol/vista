@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.4.0 (2026-12-17)
+
+Vista reads Tide v0.1.2, which tells browsers from automated agents and now provides every site's traffic. Tide is Vista's only source of HTTP traffic: Vista no longer reads traffic or application reports from Sonar.
+
+### Added
+
+- An Automated view: automated requests by agent, category and operator, such as AI crawlers, search engines and assistants, with how many came from the operator's published addresses (verified), how many claimed a name from elsewhere (failed verification), and bots Tide doesn't know. Each agent has a page with the paths it fetched, its answers, its trend and its recent requests, and the view lists what Tide recognizes.
+- A Traffic view: requests at the origin over time, by client, method, status and route, how each request was classified, what was excluded from the audience figures, response times and bytes.
+- Cloudflare's estimate at the edge, on the Overview, Traffic, Automated and project views: estimated requests, cached answers, bytes, clients, agents and paths, always shown apart from the origin's counts.
+- Sessions that arrived from AI products such as ChatGPT or Perplexity, on the Overview and in Acquisition.
+- Journeys, Audience, Traffic and Events filter by client, and Traffic and Events by agent and verification.
+- Collection shows how late each source is apart from how long it has been quiet, sources catching up or reading their history, and the address lists verification checks against.
+
+### Changed
+
+- Page views, visitors and sessions count browsers only, and say so. Page views from clients Tide couldn't classify are counted apart, and the Audience view lists browser visitors unless another client is chosen.
+- Traffic per site on the Spark page and in each project's panel comes from Tide: every request at Cloudflare's edge and at the origin, side by side and never added together, with excluded and imported requests marked. Hosts are matched to Vista's projects by Tide's project names, and hosts no project lists are shown too. Time without edge figures is a gap in the trend, not zero.
+- Charts no longer draw the part of a bucket that starts before the range outside the plot.
+
+### Breaking
+
+- Vista reads Tide's schema version 2, served by Tide v0.1.2 and later, and refuses earlier versions.
+- Vista no longer reads Sonar's `/v1/monitor/traffic` or `/v1/monitor/apps`. The counters and checks applications reported are no longer shown, and the Sources page no longer lists Applications.
+- The Overview API's `traffic` is Tide's traffic per host, and `traffic_range` and `traffic_bucket_seconds` are gone. A project's `app` is gone.
+
 ## v0.3.0 (2026-12-16)
 
 Vista shows visitors and traffic across the projects, read from Tide.
