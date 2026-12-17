@@ -74,7 +74,7 @@ type Project struct {
 	Checks          []source.MonitorCheck  `json:"checks"`
 	Disk            *source.ProjectDiskUse `json:"disk"`
 	Databases       []source.DatabaseNow   `json:"databases"`
-	Traffic         []source.HostTraffic   `json:"traffic"`
+	Traffic         []TrafficHost          `json:"traffic"` // its hosts, from Tide
 	App             *source.AppProject     `json:"app"`
 	Errors          *source.ErrorTotal     `json:"errors"`
 }
@@ -277,13 +277,11 @@ type Overview struct {
 	Logs           *LogsSummary       `json:"logs"`
 	RecentErrors   []source.LogRecord `json:"recent_errors"` // nil when Blackbox can't be read
 
-	Containers   []Container            `json:"containers"` // nil when Sonar's detail can't be read
-	Databases    *source.DatabaseServer `json:"databases"`
-	Disk         *source.DiskUseNow     `json:"disk"`
-	Traffic      []source.HostTraffic   `json:"traffic"` // nil when Sonar can't be read
-	TrafficRange string                 `json:"traffic_range"`
-	TrafficStep  int                    `json:"traffic_bucket_seconds"`
-	Errors       *Errors                `json:"errors"` // nil when Blackbox can't be read
+	Containers []Container            `json:"containers"` // nil when Sonar's detail can't be read
+	Databases  *source.DatabaseServer `json:"databases"`
+	Disk       *source.DiskUseNow     `json:"disk"`
+	Traffic    *Traffic               `json:"traffic"` // nil when Tide can't be read
+	Errors     *Errors                `json:"errors"`  // nil when Blackbox can't be read
 }
 
 // Inputs are the sources' answers for one Overview; a nil pointer is a source with no answer.
@@ -312,7 +310,7 @@ type Inputs struct {
 	CondCurrent bool // the conditions are Sonar's latest answer
 	Databases   *source.SonarDatabases
 	Disk        *source.SonarDisk
-	Traffic     *source.SonarTraffic
+	Traffic     *source.TideEnvelope[source.TideHosts] // every host's traffic over HostsRange(Range)
 	Apps        *source.SonarApps
 	ErrorCounts *source.ErrorCounts
 	ErrorGroups *source.ErrorGroups
@@ -345,6 +343,13 @@ func BuildOverview(in Inputs) Overview {
 			detail[p.Project] = p
 		}
 	}
+	var names []string
+	if in.Status != nil {
+		for _, p := range in.Status.Projects {
+			names = append(names, p.Project)
+		}
+	}
+	o.Traffic = buildTraffic(source.HostsRange(in.Range), in.Traffic, names)
 	if in.Status != nil {
 		for _, p := range in.Status.Projects {
 			d, hasDetail := detail[p.Project]
@@ -373,6 +378,7 @@ func BuildOverview(in Inputs) Overview {
 				row.StateSince, row.StateSinceExact, row.Checks = d.StateSince, d.StateSinceExact, d.Checks
 			}
 			addDetail(&row, in)
+			row.Traffic = projectTraffic(o.Traffic, p.Project)
 			o.Projects = append(o.Projects, row)
 		}
 	}
@@ -411,13 +417,6 @@ func BuildOverview(in Inputs) Overview {
 	}
 	if in.Disk != nil {
 		o.Disk = in.Disk.Now
-	}
-	o.TrafficRange = source.TrafficRange(in.Range)
-	if in.Traffic != nil {
-		o.Traffic, o.TrafficStep = in.Traffic.Hosts, in.Traffic.BucketSeconds
-		if o.Traffic == nil {
-			o.Traffic = []source.HostTraffic{}
-		}
 	}
 	o.Errors = buildErrors(in.ErrorCounts, in.ErrorGroups)
 	if in.ErrorsKnown {
@@ -501,14 +500,6 @@ func addDetail(row *Project, in Inputs) {
 		for _, d := range in.Databases.Now.Databases {
 			if d.Project != nil && *d.Project == name {
 				row.Databases = append(row.Databases, d)
-			}
-		}
-	}
-	if in.Traffic != nil {
-		for _, h := range in.Traffic.Hosts {
-			if h.Project != nil && *h.Project == name {
-				h.Points = nil // the page shows totals only
-				row.Traffic = append(row.Traffic, h)
 			}
 		}
 	}

@@ -776,43 +776,69 @@
       h('p', { class: 'note' }, 'Images count only layers no other project shares.'));
   }
 
-  // trafficTrend is a site's requests per bucket, the buckets Sonar leaves out as zero.
-  function trafficTrend(t, range, step) {
-    if (!step || !t.points) return null;
-    const ms = step * 1000, end = Math.ceil(Date.now() / ms) * ms, n = Math.round(rangeMs(range) / ms);
-    if (n < 2 || n > 2000) return null;
-    const start = end - n * ms, vals = new Array(n).fill(0);
-    for (const p of t.points) {
-      const i = Math.floor((Date.parse(p.t) - start) / ms);
-      if (i >= 0 && i < n) vals[i] += p.requests;
-    }
-    return sparkArea(vals, COLORS.rx);
+  // trafficSpark is a host's requests per bucket; a bucket its source doesn't cover is a gap, not zero.
+  function trafficSpark(values, color) {
+    if (!values || !values.some(isNum)) return null;
+    return sparkArea(values, color);
   }
 
-  // trafficCard is each site's requests, server errors and trend.
-  function trafficCard(traffic, range, step) {
-    const wrap = h('div', { class: 'scroll-x' });
+  // trafficCard is every site's operational traffic from Tide: edge and origin side by side, never added.
+  function trafficCard(t, sources) {
+    const head = panelHead('◎', 'Traffic per site', h('span', { class: 'muted' }, t ? `${rangeLabel(t.range)} · every request, from Tide` : 'From Tide'));
+    if (!t) {
+      const tide = (sources || []).find((x) => x.id === 'tide');
+      return h('article', { class: 'card panel' }, head, h('div', { class: 'empty' }, tide && tide.state === 'not_connected'
+        ? 'Tide isn\'t connected, so traffic per site isn\'t shown.' : `Tide can't be read${tide && tide.detail ? `: ${tide.detail}` : '.'}`));
+    }
+    const est = (n) => `≈ ${fmtCount(n)}`;
+    const edgeReq = (x) => (x.edge ? x.edge.requests : -1);
     const cols = [
-      { key: 'host', label: 'Site', sort: (t) => t.host, cell: (t) => h('td', { class: 'mono' }, t.host) },
-      { key: 'project', label: 'Project', sort: (t) => t.project, cell: (t) => h('td', null, t.project
-        ? h('button', { type: 'button', class: 'link-btn', onclick: () => openProject(t.project) }, t.project) : '—') },
-      { key: 'trend', label: 'Requests over time', title: `Per ${fmtSeconds(step)}`, cell: (t) => h('td', { class: 'trend-cell' }, trafficTrend(t, range, step)) },
-      { key: 'requests', label: 'Requests', num: true, sort: (t) => t.requests, cell: (t) => h('td', { class: 'num' }, fmtCount(t.requests)) },
-      { key: 'errors', label: 'Server errors', num: true, title: 'Answers with a 5xx status', sort: (t) => t.errors_5xx,
-        cell: (t) => h('td', { class: `num ${!t.errors_5xx ? '' : t.requests && t.errors_5xx / t.requests < 0.01 ? 'yellow' : 'red'}` }, fmtCount(t.errors_5xx),
-          t.requests ? h('div', { class: 'cov' }, fmtPct(t.errors_5xx / t.requests * 100, t.errors_5xx / t.requests < 0.01 ? 2 : 1)) : null) },
-      { key: 'bytes', label: 'Sent', num: true, sort: (t) => t.bytes, cell: (t) => h('td', { class: 'num' }, fmtBytes(t.bytes)) },
+      { key: 'host', label: 'Site', sort: (x) => x.host, cell: (x) => h('td', { class: 'mono' }, x.host) },
+      { key: 'project', label: 'Project', sort: (x) => x.project || x.tide_project_name || '', cell: (x) => h('td', null, x.project
+        ? h('button', { type: 'button', class: 'link-btn', onclick: () => openProject(x.project) }, x.project)
+        : x.tide_project ? h('span', { class: 'muted', title: 'Tide\'s project; no Vista project matches it' }, x.tide_project_name || x.tide_project)
+          : h('span', { class: 'muted', title: 'No project lists this host' }, 'none')) },
+      { key: 'trend', label: 'At the edge over time', title: `Per ${t.bucket}; a gap is time without edge figures`, cell: (x) => h('td', { class: 'trend-cell' }, trafficSpark(x.edge_trend, COLORS.rx)) },
+      { key: 'edge', label: 'At the edge', num: true, title: 'Cloudflare\'s estimate of every request, cached and excluded ones included', sort: edgeReq,
+        cell: (x) => h('td', { class: 'num' }, x.edge ? [est(x.edge.requests),
+          x.edge.historical_requests ? h('div', { class: 'cov', title: 'Hours imported from Sonar\'s history: requests, server errors and bytes only' }, `${fmtCount(x.edge.historical_requests)} imported`) : null,
+          x.edge.excluded_requests ? h('div', { class: 'cov', title: x.edge.exclusions.map((e) => `${e.name} ${e.count}`).join(', ') }, `${fmtCount(x.edge.excluded_requests)} excluded`) : null]
+          : h('span', { class: 'muted', title: 'No edge figures cover this range' }, '—')) },
+      { key: 'e5', label: 'Server errors', num: true, title: '5xx answers at the edge', sort: (x) => (x.edge ? x.edge.status_classes['5xx'] : -1), cell: (x) => {
+        if (!x.edge) return h('td', { class: 'num muted' }, '—');
+        const n = x.edge.status_classes['5xx'], r = x.edge.requests ? n / x.edge.requests : 0;
+        return h('td', { class: `num ${!n ? '' : r < 0.01 ? 'yellow' : 'red'}` }, fmtCount(n), x.edge.requests ? h('div', { class: 'cov' }, fmtPct(r * 100, r < 0.01 ? 2 : 1)) : null);
+      } },
+      { key: 'bytes', label: 'Sent', num: true, title: 'Bytes the edge sent', sort: (x) => (x.edge ? x.edge.bytes : -1), cell: (x) => h('td', { class: 'num' }, x.edge ? `≈ ${fmtBytes(x.edge.bytes)}` : '—') },
+      { key: 'cache', label: 'From cache', num: true, sort: (x) => (x.edge ? x.edge.served_from_cache : -1), cell: (x) => h('td', { class: 'num' },
+        x.edge && x.edge.requests > x.edge.historical_requests ? est(x.edge.served_from_cache) : h('span', { class: 'muted', title: 'Imported hours don\'t say' }, '—')) },
+      { key: 'origin', label: 'At the origin', num: true, title: 'Request lines the services logged, excluded ones included', sort: (x) => (x.origin ? x.origin.requests : -1),
+        cell: (x) => h('td', { class: 'num' }, x.origin ? [fmtCount(x.origin.requests),
+          x.origin.status_classes['5xx'] ? h('div', { class: 'cov red' }, `${fmtCount(x.origin.status_classes['5xx'])} 5xx`) : null]
+          : h('span', { class: 'muted', title: 'Tide has never read a request line for this host: unknown, not zero' }, 'not logged')) },
     ];
+    const wrap = h('div', { class: 'scroll-x' });
     const draw = () => {
-      const rows = sortRows('traffic', traffic.slice().sort((a, b) => b.requests - a.requests), cols);
+      const rows = sortRows('traffic', t.hosts.slice().sort((a, b) => edgeReq(b) - edgeReq(a) || (b.origin ? b.origin.requests : -1) - (a.origin ? a.origin.requests : -1)), cols);
       wrap.replaceChildren(h('table', { class: 'table' }, h('thead', null, sortHeader('traffic', cols, draw)),
-        h('tbody', null, rows.map((t) => h('tr', null, cols.map((c) => c.cell(t)))))));
+        h('tbody', null, rows.map((x) => h('tr', null, cols.map((c) => c.cell(x)))))));
     };
-    if (traffic && traffic.length) draw();
-    return h('article', { class: 'card panel' },
-      panelHead('◎', 'Traffic per site', h('span', { class: 'muted' }, `${rangeLabel(range)}, from Cloudflare`)),
-      !traffic ? h('div', { class: 'empty' }, 'Sonar can\'t be read.')
-        : !traffic.length ? h('div', { class: 'empty' }, 'No traffic recorded in this range.') : wrap);
+    if (t.hosts.length) draw();
+    const ec = t.edge_coverage, b = t.buckets;
+    const hours = b.reduce((n, x) => n + x.hours, 0), edgeHours = b.reduce((n, x) => n + x.edge_hours, 0), imported = b.reduce((n, x) => n + x.historical_hours, 0);
+    const notes = [
+      ec.detailed_from ? `Edge estimates since ${fmtFull(ec.detailed_from)}${ec.historical_from ? `; hours before that imported from ${ec.historical_sources.join(' and ') || 'an earlier collector'}, with requests, server errors and bytes only` : ''}.`
+        : 'No edge figures: Tide\'s edge source hasn\'t read yet or is off.',
+      hours && edgeHours < hours ? `${plural(hours - edgeHours, 'hour', 'hours')} of this range ${hours - edgeHours === 1 ? 'has' : 'have'} no edge figures: unknown, not zero. A ${t.bucket} with none is a gap in the trend.` : '',
+      imported ? `${plural(imported, 'hour', 'hours')} in this range ${imported === 1 ? 'is' : 'are'} imported.` : '',
+      t.coverage.state !== 'complete_within_observed_scope' ? (t.coverage.notes || []).join('; ') : '',
+    ].filter(Boolean);
+    return h('article', { class: 'card panel' }, head,
+      !t.hosts.length ? h('div', { class: 'empty' }, 'No traffic recorded in this range.') : wrap,
+      h('ul', { class: 'notes' }, notes.map((n) => h('li', null, n))),
+      h('p', { class: 'note' }, 'Operational traffic: every request, monitors and excluded ones included. The edge figures are Cloudflare\'s estimates, cached answers included; ',
+        'the origin counts are the request lines the services logged. They count different things and are never added together. ',
+        'Audience figures, with monitors and private traffic left out, are under ', h('a', { href: '#/analytics/traffic' }, 'Analytics'), '.'));
   }
 
   // logVolumeCard is what Blackbox keeps per service: lines, the newest, open streams.
@@ -1299,8 +1325,10 @@
           c.last_error ? h('small', { class: 't-down' }, c.last_error) : null),
         badge(c.state === 'operational' ? 'healthy' : c.state))))) : null,
       storageSection(p),
-      p.traffic && p.traffic.length ? section(`Traffic, ${rangeLabel(o.traffic_range).toLowerCase()}`, h('div', { class: 'card' }, p.traffic.map((t) =>
-        kv(t.host, `${fmtCount(t.requests)} requests, ${fmtCount(t.errors_5xx)} server errors, ${fmtBytes(t.bytes)} sent`)))) : null,
+      p.traffic && p.traffic.length && o.traffic ? section(`Traffic, ${rangeLabel(o.traffic.range).toLowerCase()}`, h('div', { class: 'card' }, p.traffic.map((t) =>
+        kv(t.host, [t.edge ? `≈ ${fmtCount(t.edge.requests)} requests at the edge, ${fmtCount(t.edge.status_classes['5xx'])} server errors, ≈ ${fmtBytes(t.edge.bytes)} sent` : 'No edge figures',
+          t.origin ? ` · ${fmtCount(t.origin.requests)} logged at the origin` : ' · not logged at the origin'].join(''))),
+        h('p', { class: 'note' }, 'Every request, from Tide. Edge and origin count different things and are never added.'))) : null,
       section(`Errors, ${range}`,
         p.errors ? h('div', { class: 'card' }, kv('Error lines', h('span', { class: p.errors.error ? 'red' : '' }, fmtCount(p.errors.error))), kv('Warnings', fmtCount(p.errors.warn))) : null,
         h('div', { class: 'eyebrow section-gap' }, 'Newest error lines, 24 hours'),
@@ -1493,7 +1521,7 @@
         hostChart(o.host, { height: 260, band: true })),
       h('div', { class: 'grid grid-3' }, diskCard(o.host, o.disk, o.logs), networkCard(o.host), databasesCard(o.databases)),
       h('div', { class: 'grid grid-1-1' }, diskByProjectCard(o.disk), logsCard(o.logs)),
-      trafficCard(o.traffic, o.traffic_range, o.traffic_bucket_seconds),
+      trafficCard(o.traffic, o.sources),
       logVolumeCard(logs.list, logs.err),
       projectsTable(infraProjects, { title: 'Infrastructure projects', id: 'infra' }),
     ];
@@ -1850,11 +1878,11 @@
   // ---------- Sources ----------
   const SOURCE_INFO = {
     sonar: { gives: 'Each project\'s state, version, uptime, history and state changes; the host\'s CPU, memory, swap, load, disk and network; '
-      + 'every container with its use and restarts; outside checks; sparkdb\'s connections and sizes; disk use per project; and traffic per site from Cloudflare.' },
+      + 'every container with its use and restarts; outside checks; sparkdb\'s connections and sizes; and disk use per project.' },
     blackbox: { gives: 'Log search, the lines around a line, error counts per project, repeated errors, log sources, gaps and collection health.' },
     lighthouse: { gives: 'Deploy records with their steps, rollbacks, releases, and each project\'s deploy state.' },
-    tide: { gives: 'Visitors, sessions, journeys, referrers, cross-project moves and request statistics for the sites that log their requests, '
-      + 'with how complete each answer is. The Analytics pages read it.', link: '#/analytics/collection' },
+    tide: { gives: 'Visitors, sessions, journeys, referrers, automated agents, cross-project moves and request statistics for the sites that log their requests, '
+      + 'with how complete each answer is, read by the Analytics pages; and every site\'s traffic at the edge and the origin, on the Spark page.', link: '#/analytics/collection' },
     apps: { gives: 'Counters and checks each application reports, such as games played or commands run, collected by Sonar.' },
   };
 

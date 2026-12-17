@@ -279,30 +279,6 @@ func disk(w http.ResponseWriter, r *http.Request) {
 			"projects": ps}})
 }
 
-// traffic answers Sonar's traffic per site.
-func traffic(w http.ResponseWriter, r *http.Request) {
-	var hosts []map[string]any
-	for _, p := range projects {
-		if p.evidence != "checked" {
-			continue
-		}
-		var points []map[string]any
-		var req int64
-		now := time.Now().UTC().Truncate(time.Hour)
-		for h := 23; h >= 0; h-- {
-			n := int64(len(p.name)*40) + int64(h*7*len(p.name))%int64(90) + int64(30*math.Sin(float64(h)/3))
-			if p.name == "plop" && h%5 == 0 {
-				continue // a quiet hour: Sonar lists only hours with traffic
-			}
-			req += n
-			points = append(points, map[string]any{"t": now.Add(-time.Duration(h) * time.Hour), "requests": n, "errors_5xx": n / 300, "bytes": n * 18e3})
-		}
-		hosts = append(hosts, map[string]any{"host": p.name + ".mobasity.com", "project": p.name, "requests": req,
-			"errors_5xx": map[bool]int64{true: 211, false: req / 900}[p.state == "down"], "bytes": req * 18e3, "points": points})
-	}
-	writeJSON(w, map[string]any{"range": r.URL.Query().Get("range"), "bucket_seconds": 3600, "generated_at": time.Now().UTC(), "hosts": hosts})
-}
-
 // apps answers Sonar's app reports.
 func apps(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
