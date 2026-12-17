@@ -30,6 +30,7 @@ var (
 var (
 	tideRange  = []string{"from", "to"}
 	tideCommon = []string{"from", "to", "project", "service", "host", "source", "event", "action"}
+	tideClient = []string{"traffic", "agent", "category", "verification"}
 	tidePage   = []string{"limit", "cursor"}
 )
 
@@ -73,22 +74,27 @@ func read[T any]() func(context.Context, *source.Set, string, source.TideQuery) 
 // tideRoutes is every analytics path Vista serves; nothing else reaches Tide.
 var tideRoutes = []tideRoute{
 	{path: "overview", tidePath: fixed("/v1/overview"), params: join(tideCommon, []string{"bucket"}), fetch: read[source.TideOverview]()},
-	{path: "traffic", tidePath: fixed("/v1/traffic"), params: join(tideCommon, []string{"bucket"}), fetch: read[source.TideTraffic]()},
+	{path: "traffic", tidePath: fixed("/v1/traffic"), params: join(tideCommon, tideClient, []string{"bucket"}), fetch: read[source.TideTraffic]()},
 	{path: "projects", tidePath: fixed("/v1/projects"), params: tideRange, fetch: read[[]source.TideProjectSummary]()},
 	{path: "projects/{id}", tidePath: withID("/v1/projects/", tideLabel), params: join(tideRange, []string{"bucket"}),
 		fetch: read[source.TideProjectDetail](), notFound: "Tide doesn't count this project: no project has that ID or alias."},
-	{path: "visitors", tidePath: fixed("/v1/visitors"), params: join(tideCommon, tidePage), fetch: read[source.TideList[source.TideVisitor]]()},
+	{path: "visitors", tidePath: fixed("/v1/visitors"), params: join(tideCommon, tideClient, tidePage), fetch: read[source.TideList[source.TideVisitor]]()},
 	{path: "visitors/{id}", tidePath: withID("/v1/visitors/", tideID), fetch: read[source.TideVisitorDetail](),
 		notFound: "Tide has no visitor with that ID: its data was deleted, or the visitor key changed."},
-	{path: "sessions", tidePath: fixed("/v1/sessions"), params: join(tideRange, []string{"project", "visitor"}, tidePage),
+	{path: "sessions", tidePath: fixed("/v1/sessions"), params: join(tideRange, []string{"project", "visitor", "traffic", "agent"}, tidePage),
 		fetch: read[source.TideList[source.TideSession]]()},
 	{path: "sessions/{id}", tidePath: withID("/v1/sessions/", tideID), fetch: read[source.TideSessionDetail](),
 		notFound: "Tide has no session with that ID now: a late event may have changed or merged it."},
-	{path: "events", tidePath: fixed("/v1/events"), params: join(tideCommon, tidePage, []string{"order", "kind", "visitor", "session"}),
+	{path: "events", tidePath: fixed("/v1/events"), params: join(tideCommon, tideClient, tidePage, []string{"order", "kind", "visitor", "session"}),
 		fetch: read[source.TideList[source.TideEvent]]()},
 	{path: "referrals", tidePath: fixed("/v1/referrals"), params: join(tideRange, []string{"project", "host"}), fetch: read[source.TideReferrals]()},
 	{path: "transitions", tidePath: fixed("/v1/transitions"), params: join(tideRange, []string{"project"}), fetch: read[source.TideTransitions]()},
 	{path: "security", tidePath: fixed("/v1/security"), params: join(tideRange, []string{"project", "host"}), fetch: read[source.TideSecurity]()},
+	{path: "agents", tidePath: fixed("/v1/agents"), params: join(tideRange, []string{"project", "host", "category", "verification", "bucket"}),
+		fetch: read[source.TideAgents]()},
+	{path: "agents/{id}", tidePath: withID("/v1/agents/", tideLabel), params: join(tideRange, []string{"project", "host", "verification", "bucket"}),
+		fetch: read[source.TideAgentDetail](), notFound: "Tide's catalog has no agent with that ID."},
+	{path: "catalog", tidePath: fixed("/v1/catalog"), fetch: read[source.TideCatalog]()},
 	{path: "sources", tidePath: fixed("/v1/sources"), fetch: read[[]source.TideSourceStatus]()},
 	{path: "storage", tidePath: fixed("/v1/storage"), fetch: read[source.TideStorage]()},
 	{path: "status", tidePath: fixed("/v1/status"), fetch: read[source.TideStatus]()},
@@ -207,7 +213,7 @@ func parseTideQuery(r *http.Request, allowed []string) (source.TideQuery, error)
 		}
 	}
 	for key, dst := range map[string]*string{"project": &q.Project, "service": &q.Service, "host": &q.Host,
-		"source": &q.Source, "event": &q.Event, "action": &q.Action} {
+		"source": &q.Source, "event": &q.Event, "action": &q.Action, "agent": &q.Agent, "category": &q.Category} {
 		if raw := v.Get(key); raw != "" {
 			if !tideLabel.MatchString(raw) {
 				return q, fmt.Errorf("%s must be up to 128 letters, digits, _, ., : or -", key)
@@ -223,6 +229,17 @@ func parseTideQuery(r *http.Request, allowed []string) (source.TideQuery, error)
 			}
 			*dst = raw
 		}
+	}
+	// Tide checks agent and category against its catalog; Vista checks only their shape.
+	switch q.Traffic = v.Get("traffic"); q.Traffic {
+	case "", "browser", "automated", "other", "unknown":
+	default:
+		return q, errors.New("traffic must be browser, automated, other or unknown")
+	}
+	switch q.Verification = v.Get("verification"); q.Verification {
+	case "", "verified", "failed", "unverified":
+	default:
+		return q, errors.New("verification must be verified, failed or unverified")
 	}
 	switch q.Kind = v.Get("kind"); q.Kind {
 	case "", "http", "auth", "security", "custom":

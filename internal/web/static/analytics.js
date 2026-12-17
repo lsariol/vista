@@ -1,5 +1,5 @@
 'use strict';
-// Vista's Analytics pages: what Tide reports about visitors, sessions and traffic. Every value goes on the page as text.
+// Vista's Analytics pages: what Tide reports about visitors, sessions, automated agents and traffic. Every value goes on the page as text.
 // A visitor's address appears only on that visitor's own page: never in a list, chart, address, storage or message.
 (() => {
   const V = window.VistaUI;
@@ -7,12 +7,12 @@
     fmtSeconds, fmtPct, isNum, niceMax, lineChart, sortRows, sortHeader, store } = V;
 
   const PAGE = { id: 'analytics', label: 'Analytics', icon: 'chart', render, auto: true, ownRange: true, after: 'activity',
-    sub: 'Visitors, journeys and traffic across the projects, as Tide reports them' };
+    sub: 'Visitors, journeys, automated agents and traffic across the projects, as Tide reports them' };
   V.registerPage(PAGE);
 
   const TABS = [
-    ['', 'Overview'], ['journeys', 'Journeys'], ['audience', 'Audience'], ['projects', 'Projects'],
-    ['acquisition', 'Acquisition'], ['events', 'Events and security'], ['collection', 'Collection'],
+    ['', 'Overview'], ['journeys', 'Journeys'], ['audience', 'Audience'], ['agents', 'Automated'], ['projects', 'Projects'],
+    ['traffic', 'Traffic'], ['acquisition', 'Acquisition'], ['events', 'Events and security'], ['collection', 'Collection'],
   ];
   const PRESETS = [['24h', 'Last 24 hours', 1], ['7d', 'Last 7 days', 7], ['30d', 'Last 30 days', 30], ['90d', 'Last 90 days', 90],
     ['12m', 'Last 12 months', 365], ['custom', 'Chosen dates']];
@@ -110,9 +110,17 @@
     partial: ['degraded', 'Partial'], sampled: ['updating', 'Sampled'], unknown: ['unknown', 'Unknown'],
     disabled: ['not_connected', 'Not collected'], stale: ['stale', 'Stale'],
   };
-  const SOURCE_STATE = { ok: ['healthy', 'answering'], degraded: ['degraded', 'failing'], stale: ['stale', 'stale'], unknown: ['unknown', 'never answered'], disabled: ['not_connected', 'off'] };
-  const SOURCE_NAME = { blackbox: 'Blackbox log feed', cloudflare_access: 'Cloudflare Access', cloudflare_security: 'Cloudflare security events', cloudflare_logpush: 'Cloudflare HTTP Logpush' };
+  const SOURCE_STATE = { ok: ['healthy', 'answering'], behind: ['updating', 'catching up'], degraded: ['degraded', 'failing'], stale: ['stale', 'stale'],
+    unknown: ['unknown', 'never answered'], disabled: ['not_connected', 'off'] };
+  const SOURCE_NAME = { blackbox: 'Blackbox log feed', cloudflare_access: 'Cloudflare Access', cloudflare_security: 'Cloudflare security events',
+    cloudflare_edge: 'Cloudflare edge estimates', verification: 'Address list' };
   const sourceName = (x) => SOURCE_NAME[x] || x;
+  // auxiliary says whether a partition only supports others (a history pass, an address list): it never decides coverage.
+  const auxiliary = (x) => x.capability === 'reference' || x.capability === 'backfill';
+  const CLASS = { browser: 'Browsers', automated: 'Automated', other: 'Other clients', unknown: 'Unknown clients' };
+  const VERIFY = { verified: 'Verified', failed: 'Failed verification', unverified: 'Unverified', unidentified: 'Unidentified' };
+  const BASIS = { user_agent: 'By User-Agent', historical: 'By older, coarser rules', not_logged: 'No User-Agent logged', none: 'Not classified' };
+  const EXCLUSION = { monitor: 'Monitor checks', address: 'Private addresses', user_agent: 'Configured agents', path: 'Configured paths', host: 'Configured hosts' };
 
   // collected says whether Tide collects a source at all: a disabled source's count is "not collected", never zero.
   function collected(env, src) {
@@ -139,23 +147,23 @@
       c.sources && c.sources.length ? h('div', { class: 'chips' }, c.sources.map((x) => {
         const [sst, word] = SOURCE_STATE[x.state] || ['unknown', x.state];
         return h('span', { class: `chip ${sst === 'healthy' ? 'ok' : sst === 'not_connected' ? '' : 'warn'}`,
-          title: [x.note, x.capability === 'sampled' ? 'Sampled: each event stands for several' : '', x.last_success_at ? `Last read ${fmtFull(x.last_success_at)}` : ''].filter(Boolean).join(' · ') },
-        `${sourceName(x.source)}${x.partition && x.source !== 'blackbox' ? ` (${x.partition})` : ''}: ${word}${x.capability === 'sampled' && x.state !== 'disabled' ? ', sampled' : ''}`);
+          title: [x.note, x.capability === 'sampled' ? 'Sampled: each event stands for several' : '', x.capability === 'estimated' ? 'Estimated from Cloudflare\'s samples' : '',
+            x.last_success_at ? `Last read ${fmtFull(x.last_success_at)}` : ''].filter(Boolean).join(' · ') },
+        `${sourceName(x.source)}${x.partition && x.source !== 'blackbox' ? ` (${x.partition})` : ''}: ${word}${['sampled', 'estimated'].includes(x.capability) && x.state !== 'disabled' ? `, ${x.capability}` : ''}`);
       })) : null);
   }
 
   // ---------- Charts ----------
 
   // nullShades are the trend's buckets with no value: time Tide didn't observe, unknown rather than zero.
-  function nullShades(buckets, key, end) {
+  function nullShades(buckets, key, end, label = 'Not observed: before Tide\'s first observation, so unknown, not zero') {
     const out = [];
     for (let i = 0; i < buckets.length; i++) {
       if (buckets[i][key] != null) continue;
       const from = Date.parse(buckets[i].start);
       let j = i;
       while (j + 1 < buckets.length && buckets[j + 1][key] == null) j++;
-      out.push({ from, to: j + 1 < buckets.length ? Date.parse(buckets[j + 1].start) : end, kind: 'unknown',
-        label: 'Not observed: before Tide\'s first observation, so unknown, not zero' });
+      out.push({ from, to: j + 1 < buckets.length ? Date.parse(buckets[j + 1].start) : end, kind: 'unknown', label });
       i = j;
     }
     return out;
@@ -165,7 +173,7 @@
     .map((g) => ({ from: Date.parse(g.from), to: Date.parse(g.to), kind: 'gap', label: `${sourceName(g.source)} gap (${g.kind}): data may be missing` }));
 
   // trendChart draws buckets' counts, with unobserved time and gaps shaded and the previous period dashed.
-  function trendChart(env, buckets, range, lines, { previous, height = 220 } = {}) {
+  function trendChart(env, buckets, range, lines, { previous, height = 220, nullLabel } = {}) {
     if (!buckets || !buckets.length) return h('div', { class: 'empty' }, 'Tide returned no buckets for this range.');
     const series = lines.map(([key, name, color]) => ({ name, color, points: buckets.map((b) => ({ t: Date.parse(b.start), v: b[key] })) }));
     if (previous && previous.length) {
@@ -177,7 +185,7 @@
     const axis = (v) => (v >= 1e4 ? `${(v / 1e3).toFixed(0)}k` : fmtCount(Math.round(v)));
     return [
       lineChart({ height, from: range.from, to: range.to, yMax: top, axis, tipFmt: fmtCount, label: lines.map((l) => l[1]).join(', ') + ' over time',
-        series, shades: [...nullShades(buckets, lines[0][0], range.to), ...gapShades(env)] }),
+        series, shades: [...nullShades(buckets, lines[0][0], range.to, nullLabel), ...gapShades(env)] }),
       h('div', { class: 'legend' },
         series.map((se) => h('span', null, h('i', { class: se.dash ? 'dashed' : '', style: { background: se.dash ? null : se.color, borderColor: se.color } }), se.name)),
         nullShades(buckets, lines[0][0], range.to).length ? h('span', null, h('i', { class: 'shade-key unknown' }), 'Not observed') : null,
@@ -206,7 +214,8 @@
     const [sub = '', arg = ''] = rest;
     const range = readRange(params);
     const views = { '': viewOverview, journeys: arg ? viewSession : viewJourneys, audience: viewAudience, visitor: viewVisitor,
-      projects: arg ? viewProject : viewProjects, acquisition: viewAcquisition, events: viewEvents, collection: viewCollection };
+      agents: arg ? viewAgent : viewAgents, projects: arg ? viewProject : viewProjects, traffic: viewTraffic, acquisition: viewAcquisition,
+      events: viewEvents, collection: viewCollection };
     const view = views[sub] || viewOverview;
     const get = reader(ctx.signal, range);
     const vctx = { ...ctx, sub, arg, range, get };
@@ -228,18 +237,34 @@
     }
   }
 
-  // loadNames keeps project names for labels, refreshed every five minutes.
+  // loadNames keeps project names and Tide's catalog for labels and filters, refreshed every five minutes.
   let namesAt = 0;
   async function loadNames(get) {
     if (Date.now() - namesAt < 300e3) return;
-    const r = await soft(get('projects', {}, { noRange: true }));
+    const [r, c] = await Promise.all([soft(get('projects', {}, { noRange: true })), soft(get('catalog', {}, { noRange: true }))]);
     if (r.err) {
       if (r.err.code === 'not_connected') throw r.err;
       return;
     }
     names.clear();
     for (const p of r.value.data) names.set(p.project.id, p.project.name);
+    if (c.value) catalog = c.value.data;
     namesAt = Date.now();
+  }
+
+  // catalog is Tide's agent catalog, when it could be read: agents, categories, AI services and address lists.
+  let catalog = null;
+  const catalogAgent = (id) => (catalog && id ? catalog.agents.find((a) => a.id === id) : null);
+  const agentName = (id) => (catalogAgent(id) || {}).name || id;
+  // agentLink links an agent's own page.
+  const agentLink = (params, id, label) => (id ? h('a', { href: link(`agents/${encodeURIComponent(id)}`, params) }, label || agentName(id)) : h('span', { class: 'muted' }, 'unidentified'));
+  const words = (x) => String(x || '').replace(/_/g, ' ');
+  const categoryName = (id) => (id === 'ai' ? 'AI agents' : words(id));
+  // classChip marks a client that isn't a browser: automated with its agent, other or unknown.
+  function classChip(params, cls, agent) {
+    if (!cls || cls === 'browser') return null;
+    if (cls === 'automated') return h('span', { class: 'chip tiny warn', title: 'Declared automated by its User-Agent' }, agent ? agentName(agent) : 'automated');
+    return h('span', { class: 'chip tiny', title: cls === 'other' ? 'Neither a browser nor a known bot' : 'No User-Agent to tell' }, CLASS[cls] || cls);
   }
 
   // toolbar is the views and the range, project and comparison controls.
@@ -276,7 +301,7 @@
     } }, PRESETS.map(([k, label]) => h('option', { value: k, selected: k === range.preset }, label)));
     const projects = [...names.entries()].sort((a, b) => a[1].localeCompare(b[1]));
     const project = params.get('project') || '';
-    const showProject = ['', 'journeys', 'audience', 'acquisition', 'events'].includes(sub) && !(sub === 'journeys' && ctx.arg);
+    const showProject = ['', 'journeys', 'audience', 'agents', 'traffic', 'acquisition', 'events'].includes(sub) && !(sub === 'journeys' && ctx.arg);
     const projectSel = showProject ? h('select', { class: 'select', 'aria-label': 'Project', onchange: (e) => go({ project: e.target.value, cursor: '' }) },
       h('option', { value: '' }, 'Every project'), projects.map(([id, name]) => h('option', { value: id, selected: id === project }, name)),
       project && !names.has(project) ? h('option', { value: project, selected: true }, project) : null) : null;
@@ -284,8 +309,29 @@
       onchange: (e) => go({ cmp: e.target.checked ? '1' : '' }) }), 'Compare with the previous period') : null;
     const showRange = !['collection', 'visitor'].includes(sub) && !(sub === 'journeys' && ctx.arg);
     return h('div', { class: 'a-toolbar' }, tabs,
-      showRange ? h('div', { class: 'filters' }, preset, dates, projectSel, compare, h('span', { class: 'muted small' }, range.label)) : null);
+      showRange ? h('div', { class: 'filters' }, preset, dates, projectSel, clientFilters(ctx, sub, go), compare, h('span', { class: 'muted small' }, range.label)) : null);
   }
+
+  // clientFilters are the client selects a view takes: traffic class, agent, category and verification, as Tide accepts them.
+  function clientFilters({ params, arg }, sub, go) {
+    const sel = (key, label, options, value = params.get(key) || '') => h('select', { class: 'select', 'aria-label': label,
+      onchange: (e) => go({ [key]: e.target.value, cursor: '' }) }, options.map(([v, l]) => h('option', { value: v, selected: v === value }, l)),
+    value && !options.some(([v]) => v === value) ? h('option', { value, selected: true }, value) : null);
+    const classes = [['', 'Every client'], ...Object.entries(CLASS)];
+    const agents = [['', 'Every agent'], ...(catalog ? catalog.agents.slice().sort((a, b) => a.name.localeCompare(b.name)).map((a) => [a.id, a.name]) : [])];
+    const verification = [['', 'Any verification'], ['verified', 'Verified'], ['failed', 'Failed verification'], ['unverified', 'Unverified']];
+    const categories = [['', 'Every category'], ['ai', 'AI agents'], ...(catalog ? catalog.categories.map((c) => [c.id, words(c.id)]) : [])];
+    if (sub === 'audience') {
+      const t = params.get('traffic') || '';
+      return sel('traffic', 'Clients', [['', 'Browsers'], ['all', 'Every client'], ...classes.slice(2)], t === 'browser' ? '' : t);
+    }
+    if (sub === 'journeys' && !arg) return [sel('traffic', 'Clients', classes), sel('agent', 'Agent', agents)];
+    if (sub === 'traffic' || sub === 'events') return [sel('traffic', 'Clients', classes), sel('agent', 'Agent', agents), sel('verification', 'Verification', verification)];
+    if (sub === 'agents') return [arg ? null : sel('category', 'Category', categories), sel('verification', 'Verification', verification)];
+    return null;
+  }
+  // clientQuery is the client filters from the address, for a view that takes them all.
+  const clientQuery = (params) => ({ traffic: params.get('traffic') || '', agent: params.get('agent') || '', verification: params.get('verification') || '' });
 
   // localDay is a time's local date for a date field.
   function localDay(t) {
@@ -310,39 +356,96 @@
       params.get('cmp') === '1' ? soft(get('overview', { project, bucket: range.bucket, from: iso(prevRange.from), to: iso(prevRange.to) })) : Promise.resolve(null),
     ]);
     V.setUpdated(ov.generated_at);
-    const d = ov.data;
-    const visitorsSmall = d.visitors.unit === 'visitor_windows'
-      ? h('span', { title: 'The range spans several 90-day windows; one person is a different visitor in each, so these are visitor-windows' }, `visitor-windows across ${d.visitors.windows.length} windows`)
-      : 'distinct visitors';
+    const d = ov.data, en = d.engagement, au = d.automated;
     const access = collected(ov, 'cloudflare_access'), security = collected(ov, 'cloudflare_security');
     const tiles = h('div', { class: 'grid grid-kpis' },
-      statTile('Requests', 'network', fmtCount(d.requests.current), changeText(d.requests)),
-      statTile('Page views', 'logs', fmtCount(d.page_views.current), changeText(d.page_views)),
-      statTile('Visitors', 'globe', fmtCount(d.visitors.value), visitorsSmall, link('audience', params)),
-      statTile('Sessions started', 'pulse', fmtCount(d.sessions_started.current), changeText(d.sessions_started), link('journeys', params)),
+      statTile('Requests', 'network', fmtCount(d.requests.current), changeText(d.requests), link('traffic', params)),
+      statTile('Page views, browsers', 'logs', fmtCount(en.page_views.current), changeText(en.page_views)),
+      statTile('Visitors, browsers', 'globe', fmtCount(en.visitors.value), visitorsSmall(en.visitors), link('audience', params)),
+      statTile('Automated requests', 'target', fmtCount(au.requests.current),
+        isNum(au.share_of_requests) ? `${fmtPct(au.share_of_requests * 100, 1)} of requests` : changeText(au.requests), link('agents', params)),
       statTile('Server errors', 'errors', h('span', { class: d.responses_5xx ? 'red' : '' }, fmtCount(d.responses_5xx)),
         `${fmtCount(d.responses_4xx)} client errors (4xx)`, link('events', params, { kind: 'http' })),
       statTile('Sign-ins and security', 'alert', access ? fmtCount(d.auth_decisions) : offValue('Cloudflare Access'),
         security ? `${fmtCount(d.security_events_sampled)} sampled security events` : 'Cloudflare security events: not collected', link('events', params, { kind: 'security' })));
     const trendHost = h('article', { class: 'card panel grid' },
-      panelHead('〽', 'Traffic over time', h('span', { class: 'muted' }, range.label)),
-      trendChart(ov, d.trend, range, [['requests', 'Requests', '#30a7ff'], ['page_views', 'Page views', '#ae75fc'], ['visitors', 'Visitors', '#20d58a']],
-        { previous: prev && prev.value ? prev.value.data.trend : null }),
+      panelHead('〽', 'Requests over time', h('span', { class: 'muted' }, range.label)),
+      trendChart(ov, d.trend, range, [['requests', 'Requests', '#30a7ff'], ['automated_requests', 'Automated', '#ffbe45'], ['page_views', 'Page views, browsers', '#ae75fc'],
+        ['visitors', 'Visitors, browsers', '#20d58a']], { previous: prev && prev.value ? prev.value.data.trend : null }),
       prev && prev.err ? h('p', { class: 'note t-degraded' }, `The previous period couldn't be read: ${prev.err.message}`) : null);
-    const others = h('p', { class: 'note' }, `${plural(d.requests_without_visitor, 'request', 'requests')} had no trusted address, so no visitor; `,
-      `${fmtCount(d.requests_excluded)} excluded (private networks, configured agents). Both count as requests, never as visitors.`);
+    const others = h('p', { class: 'note' }, 'Requests count every client at the origin; page views, visitors and sessions count browsers only. ',
+      `${plural(d.requests_without_visitor, 'request', 'requests')} had no trusted address, so no visitor; `,
+      `${fmtCount(d.requests_excluded)} were excluded (monitor checks, private networks, configured agents) and aren't in these figures.`);
     return [
       coverageBox(ov, { what: 'Overview' }),
       tiles,
       trendHost, others,
+      h('div', { class: 'grid grid-3' }, engagementCard(params, en), classesCard(d.traffic_classes, d.requests.current), automatedCard(params, au)),
       h('div', { class: 'grid grid-2-1' }, topProjectsCard(params, d.top_projects, d.requests.current), flowCard(params, tr, { compact: true })),
       h('div', { class: 'grid grid-3' },
-        h('article', { class: 'card panel' }, panelHead('◎', 'Top referrers', h('a', { href: link('acquisition', params) }, 'Acquisition')),
-          bars(d.top_referrers), h('p', { class: 'note' }, 'External sites that sent visitors, from observed referrers.')),
+        h('article', { class: 'card panel' }, panelHead('◎', 'Referrers', h('a', { href: link('acquisition', params) }, 'Acquisition')),
+          h('div', { class: 'eyebrow' }, 'From AI products'), aiReferralBars(d.ai_referrals),
+          h('div', { class: 'eyebrow section-gap' }, 'Other sites'), bars(d.top_referrers),
+          h('p', { class: 'note' }, 'Browser sessions that arrived from a link, by the referrer they sent.')),
+        edgeBriefCard(params, ov, d.edge),
         h('article', { class: 'card panel' }, panelHead('⚠', 'Failures over time', h('a', { href: link('events', params, { kind: 'http' }) }, 'Events')),
           trendChart(ov, d.trend, range, [['responses_5xx', 'Server errors', '#fc526b'], ['responses_4xx', 'Client errors', '#ffbe45']], { height: 150 })),
         sourceHealthCard(params, ov, st)),
     ];
+  }
+
+  // visitorsSmall says whether a visitor count is visitors or visitor-windows.
+  const visitorsSmall = (vc) => (vc.unit === 'visitor_windows'
+    ? h('span', { title: 'The range spans several 90-day windows; one person is a different visitor in each, so these are visitor-windows' }, `visitor-windows across ${vc.windows.length} windows`)
+    : 'distinct visitors');
+
+  // engagementCard is browser engagement, with page views from other clients counted apart.
+  function engagementCard(params, en) {
+    return h('article', { class: 'card panel' }, panelHead('⌁', 'Browser engagement', h('a', { href: link('journeys', params, { traffic: 'browser' }) }, 'Journeys')),
+      kv('Sessions started', h('span', null, fmtCount(en.sessions_started.current), ' ', changeText(en.sessions_started))),
+      kv('Pages per session', isNum(en.page_views_per_session) ? en.page_views_per_session.toFixed(1) : h('span', { class: 'muted' }, 'No sessions')),
+      kv('Single-page sessions', isNum(en.single_page_session_ratio) ? fmtPct(en.single_page_session_ratio * 100, 0) : h('span', { class: 'muted' }, 'No sessions')),
+      kv('Median session', isNum(en.median_session_duration_s) ? fmtSeconds(en.median_session_duration_s) : h('span', { class: 'muted' }, 'No sessions')),
+      kv('Unclassified page views', h('span', { title: 'HTML pages fetched by other or unknown clients: not counted as browser page views' }, fmtCount(en.unclassified_page_views))),
+      h('p', { class: 'note' }, 'Browsers only: what a User-Agent declares a browser. Page views from clients Tide couldn\'t classify are counted apart, never as engagement.'));
+  }
+
+  // classesCard splits requests by client class: the four add up to the requests.
+  function classesCard(c, total) {
+    const list = Object.keys(CLASS).map((k) => ({ name: CLASS[k], count: c[k] }));
+    return h('article', { class: 'card panel' }, panelHead('▣', 'Requests by client'),
+      total ? bars(list, { fmt: (n) => `${fmtCount(n)} · ${fmtPct(n / total * 100, n / total < 0.1 ? 1 : 0)}` }) : h('div', { class: 'empty' }, 'No requests in this range.'),
+      h('p', { class: 'note' }, 'From the User-Agent each request declared. Automated clients name themselves; other clients are neither browsers nor known bots; unknown requests logged no User-Agent.'));
+  }
+
+  // automatedCard is the busiest agents and how many of their requests were verified.
+  function automatedCard(params, au) {
+    const v = [['Verified', au.verified_requests, 't-healthy'], ['Failed verification', au.failed_verification_requests, au.failed_verification_requests ? 't-degraded' : ''],
+      ['Unidentified bots', au.unidentified_requests, '']];
+    return h('article', { class: 'card panel' }, panelHead('◇', 'Automated agents', h('a', { href: link('agents', params) }, 'Automated')),
+      au.top_agents.length ? bars(au.top_agents.map((a) => ({ name: a.name, count: a.requests, id: a.id })), { max: 6, hrefFor: (x) => link(`agents/${encodeURIComponent(x.id)}`, params) })
+        : h('div', { class: 'empty' }, 'No named agent in this range.'),
+      h('div', { class: 'section-gap' }, v.map(([label, n, cls]) => kv(label, h('span', { class: cls }, fmtCount(n))))),
+      h('p', { class: 'note' }, `${plural(au.agents, 'named agent', 'named agents')}. An agent is named by its User-Agent, which anyone can copy; verified means its address is on the operator's published list.`));
+  }
+
+  // aiReferralBars is browser sessions that came from an AI product's link.
+  const aiReferralBars = (list) => (list && list.length ? bars(list.map((x) => ({ name: x.name, count: x.sessions })), { max: 5 })
+    : h('div', { class: 'muted small' }, 'None in this range.'));
+
+  // edgeBriefCard is Cloudflare's estimate for the same hosts, never added to the origin's counts.
+  function edgeBriefCard(params, env, e) {
+    const head = panelHead('☁', 'At the edge', h('a', { href: link('traffic', params) }, 'Traffic'));
+    if (!e) {
+      return h('article', { class: 'card panel' }, head, h('div', { class: 'all-clear off' }, h('i', { class: 'dot not_connected' }),
+        collected(env, 'cloudflare_edge') ? 'No edge estimate covers this range.' : 'Not collected: Tide\'s edge source is off, so edge figures are unknown here, not zero.'));
+    }
+    return h('article', { class: 'card panel' }, head,
+      kv('Estimated requests', `≈ ${fmtCount(e.estimated_requests)}`), kv('Served from cache', `≈ ${fmtCount(e.served_from_cache)}`),
+      kv('Automated', `≈ ${fmtCount(e.automated_requests)} · ${fmtCount(e.ai_requests)} AI`), kv('Bytes sent', `≈ ${fmtBytes(e.estimated_bytes)}`),
+      kv('Excluded', `≈ ${fmtCount(e.excluded_requests)}`),
+      h('p', { class: 'note' }, 'Estimated from Cloudflare\'s samples, cached answers included. Edge and origin count different things and are never added together. ',
+        'Every host\'s unfiltered traffic is on the ', h('a', { href: V.hashFor('spark') }, 'Spark'), ' page.'));
   }
 
   // topProjectsCard ranks the projects, each linking to its own Analytics page.
@@ -352,16 +455,19 @@
       { key: 'name', label: 'Project', sort: (p) => p.name, cell: (p) => h('td', { class: 'name-cell' }, h('a', { href: link(`projects/${encodeURIComponent(p.id)}`, params) }, p.name)) },
       { key: 'requests', label: 'Requests', num: true, sort: (p) => p.requests, cell: (p) => h('td', { class: 'num' }, fmtCount(p.requests),
         total ? h('div', { class: 'mini-bar' }, h('span', { style: { width: `${Math.max(1, p.requests / total * 100)}%` } })) : null) },
-      { key: 'pv', label: 'Page views', num: true, sort: (p) => p.page_views, cell: (p) => h('td', { class: 'num' }, fmtCount(p.page_views)) },
-      { key: 'visitors', label: 'Visitors', num: true, sort: (p) => p.visitors, cell: (p) => h('td', { class: 'num' }, fmtCount(p.visitors)) },
-      { key: 'sessions', label: 'Sessions', num: true, sort: (p) => p.sessions_started, cell: (p) => h('td', { class: 'num' }, h('a', { href: link('journeys', params, { project: p.id }) }, fmtCount(p.sessions_started))) },
+      { key: 'auto', label: 'Automated', num: true, sort: (p) => p.automated_requests, cell: (p) => h('td', { class: 'num' }, fmtCount(p.automated_requests)) },
+      { key: 'pv', label: 'Page views', num: true, title: 'Browsers only', sort: (p) => p.page_views, cell: (p) => h('td', { class: 'num' }, fmtCount(p.page_views)) },
+      { key: 'visitors', label: 'Visitors', num: true, title: 'Browsers only', sort: (p) => p.visitors, cell: (p) => h('td', { class: 'num' }, fmtCount(p.visitors)) },
+      { key: 'sessions', label: 'Sessions', num: true, title: 'Browsers only', sort: (p) => p.sessions_started, cell: (p) => h('td', { class: 'num' },
+        h('a', { href: link('journeys', params, { project: p.id, traffic: 'browser' }) }, fmtCount(p.sessions_started))) },
       { key: 'e5', label: '5xx', num: true, title: 'Server errors', sort: (p) => p.responses_5xx, cell: (p) => h('td', { class: `num ${p.responses_5xx ? 'red' : ''}` }, fmtCount(p.responses_5xx)) },
     ];
     const draw = () => wrap.replaceChildren(h('table', { class: 'table' }, h('thead', null, sortHeader('a-top', cols, draw)),
       h('tbody', null, sortRows('a-top', list, cols).map((p) => h('tr', null, cols.map((c) => c.cell(p)))))));
     if (list.length) draw();
     return h('article', { class: 'card panel' }, panelHead('◇', 'Projects', h('a', { href: link('projects', params) }, 'All projects')),
-      list.length ? wrap : h('div', { class: 'empty' }, 'No project had requests in this range.'));
+      list.length ? wrap : h('div', { class: 'empty' }, 'No project had requests in this range.'),
+      list.length ? h('p', { class: 'note' }, 'Page views, visitors and sessions count browsers only.') : null);
   }
 
   // flowCard is the moves between projects, observed versus inferred.
@@ -428,17 +534,20 @@
 
   async function viewJourneys({ params, range, get }) {
     const project = params.get('project') || '', visitor = params.get('visitor') || '';
-    const env = await get('sessions', { project, visitor, limit: 50 });
+    const traffic = params.get('traffic') || '', agent = params.get('agent') || '';
+    const env = await get('sessions', { project, visitor, traffic, agent, limit: 50 });
     V.setUpdated(env.generated_at);
     const row = (x) => h('tr', null,
       h('td', { class: 'mono', title: fmtFull(x.started_at) }, h('a', { href: sessionHref(params, x.id, x.visitor_id, x.started_at), 'data-fk': x.id }, fmtTime(x.started_at))),
-      h('td', null, visitorLink(x.visitor_id, x.visitor_label), x.returning ? h('span', { class: 'chip tiny', title: 'This visitor had an earlier session in the same 90-day window' }, 'returning') : null),
+      h('td', null, visitorLink(x.visitor_id, x.visitor_label), classChip(params, x.traffic_class, x.agent),
+        x.returning ? h('span', { class: 'chip tiny', title: 'This visitor had an earlier session in the same 90-day window' }, 'returning') : null),
       h('td', { class: 'wrap' }, h('span', { class: 'mono-ish' }, pageText(x.entry)), x.exit && pageText(x.exit) !== pageText(x.entry) ? [h('span', { class: 'muted' }, ' → '), h('span', { class: 'mono-ish' }, pageText(x.exit))] : null),
       h('td', null, x.projects.map((p, i) => [i ? ', ' : '', projectLink(params, p)])),
       h('td', { class: 'num' }, fmtCount(x.page_views)), h('td', { class: 'num' }, fmtCount(x.events)),
       h('td', { class: 'num' }, fmtSeconds(x.observed_duration_s)),
-      h('td', { class: 'muted clip', title: x.referrer || 'No referrer: direct or unknown' }, x.referrer ? hostOf(x.referrer) : 'direct or unknown'));
-    const list = pager(env.data, (cursor) => get('sessions', { project, visitor, limit: 50, cursor }).then((e) => e.data), row, { noun: 'sessions' });
+      h('td', { class: 'muted clip', title: x.referrer || 'No referrer: direct or unknown' }, x.referrer ? hostOf(x.referrer) : 'direct or unknown',
+        x.referrer_ai_service ? h('span', { class: 'chip tiny ok', title: 'A link from an AI product' }, 'AI') : null));
+    const list = pager(env.data, (cursor) => get('sessions', { project, visitor, traffic, agent, limit: 50, cursor }).then((e) => e.data), row, { noun: 'sessions' });
     list.box.append(h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
       h('thead', null, h('tr', null, ['Started', 'Visitor', 'Entry → exit', 'Projects', 'Pages', 'Events', 'Duration', 'Referrer'].map((t, i) => h('th', { class: i >= 4 && i <= 6 ? 'num' : '' }, t)))),
       list.body)), list.foot);
@@ -447,7 +556,8 @@
       visitor ? h('div', { class: 'filters' }, h('span', { class: 'fchip on' }, 'Only ', visitorLink(visitor), h('a', { href: link('journeys', params, {}), 'aria-label': 'Show every visitor', class: 'chip-x' }, '×'))) : null,
       h('article', { class: 'card panel' }, panelHead('⌁', 'Sessions that started in the range', h('span', { class: 'muted' }, 'Newest first')),
         list.empty ? h('div', { class: 'empty' }, 'No session started in this range.') : list.box,
-        h('p', { class: 'note' }, 'A session continues within 15 minutes of activity, and up to 60 with evidence. A late event can change a session, so its address may stop working; Vista then looks it up again.')),
+        h('p', { class: 'note' }, 'Every client\'s sessions unless a client is chosen above; automated ones are marked with their agent. ',
+          'A session continues within 15 minutes of activity, and up to 60 with evidence. A late event can change a session, so its address may stop working; Vista then looks it up again.')),
     ];
   }
 
@@ -489,7 +599,9 @@
         h('div', { class: 'kv-grid' },
           kv('Started', fmtFull(x.started_at)), kv('Ended', fmtFull(x.ended_at)), kv('Observed for', fmtSeconds(x.observed_duration_s)),
           kv('Page views', fmtCount(x.page_views)), kv('Events', fmtCount(x.events)),
-          kv('Came from', x.referrer ? h('span', { class: 'mono-ish', title: x.referrer }, x.referrer) : h('span', { class: 'muted' }, 'Direct or unknown')),
+          kv('Client', x.traffic_class === 'automated' ? h('span', null, 'Automated: ', agentLink(params, x.agent)) : CLASS[x.traffic_class] || x.traffic_class),
+          kv('Came from', x.referrer ? h('span', { class: 'mono-ish', title: x.referrer }, x.referrer,
+            x.referrer_ai_service ? h('span', { class: 'chip tiny ok' }, aiServiceName(x.referrer_ai_service)) : null) : h('span', { class: 'muted' }, 'Direct or unknown')),
           kv('Entry', pageText(x.entry)), kv('Exit', pageText(x.exit)),
           kv('Projects', h('span', null, x.projects.map((p, i) => [i ? ', ' : '', projectLink(params, p)])))),
         h('div', { class: 'quick-links' },
@@ -588,7 +700,8 @@
   // whatText says what an event was.
   function whatText(e) {
     if (e.kind === 'http') return [h('span', { class: 'muted' }, e.method || ''), ' ', h('span', { class: 'mono-ish' }, `${e.host || ''}${e.path || ''}`),
-      e.page_view ? h('span', { class: 'chip tiny ok', title: 'Counted as a page view' }, 'page view') : null,
+      e.page_view ? h('span', { class: 'chip tiny ok', title: e.client.traffic_class === 'browser' ? 'Counted as a browser page view' : 'An HTML page, fetched by a client that isn\'t a browser' },
+        e.client.traffic_class === 'browser' ? 'page view' : 'page') : null, classChip(null, e.client.traffic_class, e.client.agent || e.client.agent_token),
       e.static ? h('span', { class: 'chip tiny' }, 'asset') : null, e.background ? h('span', { class: 'chip tiny' }, 'background') : null];
     if (e.kind === 'auth') return [`Access sign-in ${e.auth_allowed == null ? '' : e.auth_allowed ? 'allowed' : 'denied'}`, e.host ? h('span', { class: 'muted' }, ` · ${e.host}${e.path || ''}`) : null];
     if (e.kind === 'security') return [`${(e.security_action || 'security action').replace(/_/g, ' ')}`, e.host ? h('span', { class: 'muted' }, ` · ${e.host}${e.path || ''}`) : null,
@@ -632,12 +745,14 @@
       !inSession ? kv('Visitor', visitorLink(e.visitor_id, e.visitor_label)) : null,
       !inSession && e.session_id ? kv('Session', h('a', { href: sessionHref(params, e.session_id, e.visitor_id, e.time) }, 'Open the session')) : null,
       kv('Project', h('span', null, projectLink(params, e.project), e.service ? h('span', { class: 'muted' }, ` / ${e.service}`) : null)),
-      e.referrer ? kv('Referrer', h('span', { class: 'mono-ish' }, e.referrer, e.referrer_evidence ? h('span', { class: 'muted' }, ` (${e.referrer_evidence.replace(/_/g, ' ')})`) : null)) : null,
-      e.kind === 'http' ? kv('Answer', [e.status != null ? `${e.status}` : '—', e.origin_status != null && e.origin_status !== e.status ? ` (origin ${e.origin_status})` : '',
-        e.edge_status != null ? ` · edge ${e.edge_status}` : '', isNum(e.origin_duration_ms) ? ` · ${e.origin_duration_ms} ms at the origin` : '', e.content_type ? ` · ${e.content_type}` : ''].join('')) : null,
-      e.page_view ? kv('Page view because', (e.page_view_basis || 'unknown').replace(/_/g, ' ')) : null,
-      kv('Seen by', `${(e.sources || []).map(sourceName).join(' and ') || 'unknown'} · ${e.merge_state.replace(/_/g, ' ')}`),
-      kv('Address trust', `${e.ip_trust.replace(/_/g, ' ')}${e.ip_conflict ? ', with a conflict between sources' : ''}`),
+      e.referrer ? kv('Referrer', h('span', { class: 'mono-ish' }, e.referrer, e.referrer_evidence ? h('span', { class: 'muted' }, ` (${words(e.referrer_evidence)})`) : null,
+        e.referrer_ai_service ? h('span', { class: 'chip tiny ok' }, aiServiceName(e.referrer_ai_service)) : null)) : null,
+      e.kind === 'http' ? kv('Answer', [e.status != null ? `${e.status}` : '—', isNum(e.origin_duration_ms) ? ` · ${e.origin_duration_ms} ms at the origin` : '',
+        e.content_type ? ` · ${e.content_type}` : ''].join('')) : null,
+      e.page_view ? kv('Page because', words(e.page_view_basis || 'unknown')) : null,
+      e.kind === 'http' ? kv('Client', clientDetail(params, e.client)) : null,
+      kv('Seen by', (e.sources || []).map(sourceName).join(' and ') || 'unknown'),
+      kv('Address trust', words(e.ip_trust)),
       e.excluded ? kv('Excluded', e.excluded) : null,
       e.sampled ? kv('Sampled', e.sample_interval ? `Each sampled event stands for ${e.sample_interval}` : 'Yes') : null,
       h('div', { class: 'log-actions' }, refs),
@@ -645,13 +760,26 @@
     ];
   }
 
+  // clientDetail is what an event's User-Agent declared, and whether its agent was verified.
+  function clientDetail(params, c) {
+    const what = c.traffic_class === 'automated'
+      ? [c.agent ? agentLink(params, c.agent) : h('span', null, c.agent_token || 'an unnamed bot'), c.agent_category ? h('span', { class: 'muted' }, ` · ${words(c.agent_category)}`) : null]
+      : [CLASS[c.traffic_class] || c.traffic_class, [c.browser, c.os].some(Boolean) ? h('span', { class: 'muted' }, ` · ${[c.browser, c.os].filter(Boolean).join(' · ')}`) : null];
+    return h('span', null, what, c.verification ? h('span', { class: `chip tiny ${c.verification === 'verified' ? 'ok' : c.verification === 'failed' ? 'warn' : ''}` }, VERIFY[c.verification] || c.verification) : null,
+      h('span', { class: 'muted' }, ` (${(BASIS[c.basis] || c.basis).toLowerCase()})`));
+  }
+  // aiServiceName is an AI product's name from the catalog.
+  const aiServiceName = (id) => ((catalog && catalog.ai_services.find((x) => x.id === id)) || {}).name || id;
+
   // ---------- Audience and visitors ----------
 
   async function viewAudience({ params, get }) {
     const project = params.get('project') || '';
-    const [ov, tr, env] = await Promise.all([get('overview', { project }), soft(get('traffic', { project })), get('visitors', { project, limit: 50 })]);
+    const chosen = params.get('traffic') || 'browser';
+    const traffic = chosen === 'all' ? '' : chosen;
+    const [ov, tr, env] = await Promise.all([get('overview', { project }), soft(get('traffic', { project, traffic: 'browser' })), get('visitors', { project, traffic, limit: 50 })]);
     V.setUpdated(env.generated_at);
-    const vc = ov.data.visitors;
+    const en = ov.data.engagement, vc = en.visitors;
     const a = tr.value ? tr.value.data.audience : null;
     const row = (v) => h('tr', null,
       h('td', null, visitorLink(v.id, v.label), v.sessions > 1 ? h('span', { class: 'chip tiny', title: 'More than one session in this 90-day window' }, 'returning') : null),
@@ -660,39 +788,45 @@
       h('td', { class: 'num' }, h('a', { href: link('journeys', params, { visitor: v.id }) }, fmtCount(v.sessions))),
       h('td', { class: 'num' }, fmtCount(v.page_views)), h('td', { class: 'num' }, fmtCount(v.events)),
       h('td', null, v.projects.map((p, i) => [i ? ', ' : '', projectLink(params, p)])),
-      h('td', { class: 'muted' }, clientText(v.client)));
-    const list = pager(env.data, (cursor) => get('visitors', { project, limit: 50, cursor }).then((e) => e.data), row, { noun: 'visitors' });
+      h('td', { class: 'muted' }, clientText(v), v.agents.map((id) => h('span', { class: 'chip tiny warn' }, agentName(id)))));
+    const list = pager(env.data, (cursor) => get('visitors', { project, traffic, limit: 50, cursor }).then((e) => e.data), row, { noun: 'visitors' });
     list.box.append(h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
       h('thead', null, h('tr', null, ['Visitor', 'First seen', 'Last seen', 'Sessions', 'Page views', 'Events', 'Projects', 'Client'].map((t, i) => h('th', { class: i >= 1 && i <= 5 ? 'num' : '' }, t)))),
       list.body)), list.foot);
+    const who = chosen === 'all' ? 'Every client' : CLASS[chosen] || chosen;
     return [
       coverageBox(env, { what: 'Visitors' }),
       h('div', { class: 'grid grid-auto' },
-        statTile(vc.unit === 'visitor_windows' ? 'Visitor-windows' : 'Visitors', 'globe', fmtCount(vc.value),
+        statTile(vc.unit === 'visitor_windows' ? 'Visitor-windows, browsers' : 'Visitors, browsers', 'globe', fmtCount(vc.value),
           vc.unit === 'visitor_windows' ? `across ${vc.windows.length} 90-day windows` : 'in one 90-day window'),
-        statTile('Sessions started', 'pulse', fmtCount(ov.data.sessions_started.current), changeText(ov.data.sessions_started), link('journeys', params)),
+        statTile('Sessions started, browsers', 'pulse', fmtCount(en.sessions_started.current), changeText(en.sessions_started), link('journeys', params, { traffic: 'browser' })),
+        statTile('Unclassified page views', 'logs', fmtCount(en.unclassified_page_views), 'From clients that aren\'t browsers or known bots'),
         statTile('Requests without a visitor', 'network', fmtCount(ov.data.requests_without_visitor), 'No trusted address')),
       h('article', { class: 'card panel' }, panelHead('◎', 'What a visitor is'),
         h('p', null, 'A visitor is one client address within one fixed 90-day window, under an opaque label: not a verified person. ',
           'Shared addresses, VPNs and NAT join people; one person on two networks is two visitors. IDs never link across windows, ',
-          'so a range spanning windows counts visitor-windows.'),
+          'so a range spanning windows counts visitor-windows. The counts above are browsers only; automated agents are under ',
+          h('a', { href: link('agents', params) }, 'Automated'), '.'),
         vc.windows.length ? h('div', { class: 'chips' }, vc.windows.map((w) => h('span', { class: 'chip', title: `${fmtFull(w.window_start)} to ${fmtFull(w.window_end)}` },
           `Window ${w.window}: ${fmtCount(w.visitors)} visitors, ends ${new Date(w.window_end).toLocaleDateString()}`))) : null),
       a ? h('div', { class: 'grid grid-auto' },
-        h('article', { class: 'card panel' }, panelHead('▣', 'Client types'), bars(a.client_classes)),
         h('article', { class: 'card panel' }, panelHead('◎', 'Browsers'), bars(a.browsers)),
         h('article', { class: 'card panel' }, panelHead('▣', 'Operating systems'), bars(a.operating_systems)),
         h('article', { class: 'card panel' }, panelHead('◎', 'Countries'), bars(a.countries),
           h('p', { class: 'note' }, 'Only when Cloudflare gives it; otherwise unknown.')))
         : h('div', { class: 'error-box' }, `Coarse client details couldn't be read: ${tr.err.message}`),
-      h('article', { class: 'card panel' }, panelHead('◇', 'Visitors active in the range', h('span', { class: 'muted' }, 'Most recent first')),
+      h('article', { class: 'card panel' }, panelHead('◇', 'Visitors active in the range', h('span', { class: 'muted' }, `${who} · most recent first`)),
         list.empty ? h('div', { class: 'empty' }, 'No visitor was active in this range.') : list.box,
         h('p', { class: 'note' }, 'Sessions, page views and events count only the range; first and last seen span the visitor\'s whole 90-day window. Open a visitor for their addresses and journeys.')),
     ];
   }
 
   // clientText is a visitor's coarse client.
-  const clientText = (c) => [c.browser, c.os, c.country].filter(Boolean).join(' · ') || 'not observed';
+  const clientText = (v) => {
+    const c = v.client;
+    const parts = [c.traffic_class && c.traffic_class !== 'browser' ? CLASS[c.traffic_class] || c.traffic_class : '', c.browser, c.os, c.country].filter(Boolean);
+    return parts.join(' · ') || 'not observed';
+  };
 
   async function viewVisitor({ params, arg, get }) {
     let env;
@@ -729,9 +863,12 @@
           kv('Failures', h('a', { href: link('events', params, { visitor: v.id, kind: 'http', p: '90d' }) }, 'Their requests, with statuses, in Events')),
           kv('Projects', h('span', null, v.projects.map((p, i) => [i ? ', ' : '', projectLink(params, p)])))),
         h('article', { class: 'card panel' }, panelHead('▣', 'Client'),
-          kv('Type', c.class || h('span', { class: 'muted' }, 'Not observed')), kv('Browser', c.browser || h('span', { class: 'muted' }, 'Not observed')),
+          kv('Type', c.traffic_class ? CLASS[c.traffic_class] || c.traffic_class : h('span', { class: 'muted' }, 'Not observed')),
+          v.traffic_classes.length > 1 ? kv('Seen as', v.traffic_classes.map((x) => CLASS[x] || x).join(', ')) : null,
+          v.agents.length ? kv('Agents', h('span', null, v.agents.map((id, i) => [i ? ', ' : '', agentLink(params, id)]))) : null,
+          kv('Browser', c.browser || h('span', { class: 'muted' }, 'Not observed')),
           kv('Operating system', c.os || h('span', { class: 'muted' }, 'Not observed')), kv('Country', c.country || h('span', { class: 'muted' }, 'Not observed')),
-          h('p', { class: 'note' }, 'Coarse families only; Tide keeps no user agent or anything finer.'))),
+          h('p', { class: 'note' }, 'The last client seen, in coarse families only; Tide keeps no user agent or anything finer.'))),
       h('article', { class: 'card panel' }, panelHead('⌁', 'Recent sessions', h('a', { href: link('journeys', params, { visitor: v.id, p: '90d' }) }, 'All their sessions')),
         v.recent_sessions.length ? h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
           h('thead', null, h('tr', null, ['Started', 'Entry → exit', 'Projects', 'Pages', 'Duration'].map((t, i) => h('th', { class: i >= 3 ? 'num' : '' }, t)))),
@@ -757,9 +894,10 @@
         h('a', { href: link(`projects/${encodeURIComponent(x.project.id)}`, params) }, x.project.name), h('div', { class: 'cov' }, x.project.hosts.join(', ') || 'no hosts')) },
       { key: 'requests', label: 'Requests', num: true, sort: (x) => x.stats.requests, cell: (x) => h('td', { class: 'num' }, fmtCount(x.stats.requests),
         total ? h('div', { class: 'mini-bar' }, h('span', { style: { width: `${Math.max(1, x.stats.requests / total * 100)}%` } })) : null) },
-      { key: 'pv', label: 'Page views', num: true, sort: (x) => x.stats.page_views, cell: (x) => h('td', { class: 'num' }, fmtCount(x.stats.page_views)) },
-      { key: 'visitors', label: 'Visitors', num: true, sort: (x) => x.stats.visitors, cell: (x) => h('td', { class: 'num' }, fmtCount(x.stats.visitors)) },
-      { key: 'sessions', label: 'Sessions', num: true, sort: (x) => x.stats.sessions_started, cell: (x) => h('td', { class: 'num' }, fmtCount(x.stats.sessions_started)) },
+      { key: 'auto', label: 'Automated', num: true, sort: (x) => x.stats.automated_requests, cell: (x) => h('td', { class: 'num' }, fmtCount(x.stats.automated_requests)) },
+      { key: 'pv', label: 'Page views', num: true, title: 'Browsers only', sort: (x) => x.stats.page_views, cell: (x) => h('td', { class: 'num' }, fmtCount(x.stats.page_views)) },
+      { key: 'visitors', label: 'Visitors', num: true, title: 'Browsers only', sort: (x) => x.stats.visitors, cell: (x) => h('td', { class: 'num' }, fmtCount(x.stats.visitors)) },
+      { key: 'sessions', label: 'Sessions', num: true, title: 'Browsers only', sort: (x) => x.stats.sessions_started, cell: (x) => h('td', { class: 'num' }, fmtCount(x.stats.sessions_started)) },
       { key: 'e5', label: '5xx', num: true, sort: (x) => x.stats.responses_5xx, cell: (x) => h('td', { class: `num ${x.stats.responses_5xx ? 'red' : ''}` }, fmtCount(x.stats.responses_5xx)) },
       { key: 'aliases', label: 'Also called', cell: (x) => h('td', { class: 'muted' }, x.project.aliases.join(', ') || '—') },
     ];
@@ -768,7 +906,8 @@
     draw();
     return [coverageBox(env, { what: 'Projects' }),
       h('article', { class: 'card panel' }, panelHead('◇', 'Projects Tide counts'), rows.length ? wrap : h('div', { class: 'empty' }, 'Tide counts no project yet.'),
-        h('p', { class: 'note' }, 'A site is counted once it logs its requests in the standard format. A project not listed here isn\'t instrumented: that\'s unknown, not zero traffic.'))];
+        h('p', { class: 'note' }, 'Requests count every client; page views, visitors and sessions count browsers only. ',
+          'A site is counted once it logs its requests in the standard format. A project not listed here isn\'t instrumented: that\'s unknown, not zero traffic.'))];
   }
 
   async function viewProject({ params, arg, range, get }) {
@@ -781,7 +920,6 @@
     V.setUpdated(env.generated_at);
     const p = env.data.project, st = env.data.stats, t = env.data.traffic;
     const o = ov.value ? ov.value.data : null;
-    const logpush = collected(env, 'cloudflare_logpush');
     const others = [...names.entries()].filter(([id]) => id !== p.id);
     const compareSel = h('select', { class: 'select', 'aria-label': 'Compare with another project', onchange: (e) => {
       location.hash = link(`projects/${encodeURIComponent(p.id)}`, params, { vs: e.target.value });
@@ -789,6 +927,8 @@
     const ost = other && other.value ? other.value.data.stats : null;
     const cmpRow = (label, key) => h('tr', null, h('th', { scope: 'row' }, label), h('td', { class: 'num' }, fmtCount(st[key])),
       h('td', { class: 'num' }, ost ? fmtCount(ost[key]) : '—'));
+    const lat = t.origin_latency_ms;
+    const ms = (v) => `${Math.round(v)} ms`;
     return [
       coverageBox(env, { what: p.name }),
       h('article', { class: 'card panel summary' },
@@ -796,41 +936,79 @@
         h('div', { class: 'kv-grid' }, kv('ID', h('span', { class: 'mono' }, p.id)), kv('Also called', p.aliases.join(', ') || '—'),
           kv('Hosts', p.hosts.join(', ') || '—'), kv('Services', p.services.join(', ') || '—')),
         h('div', { class: 'quick-links' },
-          h('a', { class: 'btn', href: V.hashFor('projects', { project: p.id }) }, icon('box', 15), 'Status and deploys'),
+          h('a', { class: 'btn', href: V.hashFor('projects', { project: p.aliases[0] || p.id }) }, icon('box', 15), 'Status and deploys'),
           h('a', { class: 'btn', href: link('journeys', params, { project: p.id }) }, icon('pulse', 15), 'Journeys'),
+          h('a', { class: 'btn', href: link('agents', params, { project: p.id }) }, icon('target', 15), 'Automated'),
+          h('a', { class: 'btn', href: link('traffic', params, { project: p.id }) }, icon('network', 15), 'Traffic'),
           h('a', { class: 'btn', href: link('events', params, { project: p.id }) }, icon('logs', 15), 'Events'),
-          h('a', { class: 'btn', href: V.hashFor('logs', { project: p.id, range: '24h' }) }, icon('logs', 15), 'Logs'))),
+          h('a', { class: 'btn', href: V.hashFor('logs', { project: p.aliases[0] || p.id, range: '24h' }) }, icon('logs', 15), 'Logs'))),
       h('div', { class: 'grid grid-kpis' },
         statTile('Requests', 'network', fmtCount(st.requests), o ? changeText(o.requests) : ''),
-        statTile('Page views', 'logs', fmtCount(st.page_views), o ? changeText(o.page_views) : ''),
-        statTile('Visitors', 'globe', fmtCount(st.visitors), o && o.visitors.unit === 'visitor_windows' ? 'visitor-windows' : 'distinct visitors'),
-        statTile('Sessions started', 'pulse', fmtCount(st.sessions_started), o ? changeText(o.sessions_started) : ''),
-        statTile('Server errors', 'errors', h('span', { class: st.responses_5xx ? 'red' : '' }, fmtCount(st.responses_5xx)), ''),
-        statTile('Origin time, p95', 'gauge', isNum(t.origin_latency_ms.p95) ? `${t.origin_latency_ms.p95} ms` : '—',
-          isNum(t.origin_latency_ms.p50) ? `p50 ${t.origin_latency_ms.p50} ms · p99 ${t.origin_latency_ms.p99} ms` : 'No timed requests')),
+        statTile('Automated requests', 'target', fmtCount(st.automated_requests), o ? changeText(o.automated.requests) : ''),
+        statTile('Page views, browsers', 'logs', fmtCount(st.page_views), o ? changeText(o.engagement.page_views) : ''),
+        statTile('Visitors, browsers', 'globe', fmtCount(st.visitors), o ? visitorsSmall(o.engagement.visitors) : 'distinct visitors'),
+        statTile('Server errors', 'errors', h('span', { class: st.responses_5xx ? 'red' : '' }, fmtCount(st.responses_5xx)),
+          `${fmtCount(st.sessions_started)} browser sessions started`),
+        statTile('Origin time, p95', 'gauge', isNum(lat.p95) ? ms(lat.p95) : '—',
+          isNum(lat.p50) ? `p50 ${ms(lat.p50)} · p99 ${ms(lat.p99)}` : 'No timed requests')),
       cmp ? h('article', { class: 'card panel' }, panelHead('⇅', `${p.name} and ${projectName(cmp)}`),
         other.err ? h('div', { class: 'empty' }, other.err.message) : h('div', { class: 'scroll-x' }, h('table', { class: 'table compare' },
           h('thead', null, h('tr', null, h('th', null, ''), h('th', { class: 'num' }, p.name), h('th', { class: 'num' }, projectName(cmp)))),
-          h('tbody', null, cmpRow('Requests', 'requests'), cmpRow('Page views', 'page_views'), cmpRow('Visitors', 'visitors'),
-            cmpRow('Sessions started', 'sessions_started'), cmpRow('Server errors', 'responses_5xx'))))) : null,
-      h('article', { class: 'card panel grid' }, panelHead('〽', 'Traffic over time', h('span', { class: 'muted' }, range.label)),
-        trendChart(env, t.buckets, range, [['requests', 'Requests', '#30a7ff'], ['page_views', 'Page views', '#ae75fc'], ['responses_5xx', 'Server errors', '#fc526b']])),
+          h('tbody', null, cmpRow('Requests', 'requests'), cmpRow('Automated requests', 'automated_requests'), cmpRow('Page views, browsers', 'page_views'),
+            cmpRow('Visitors, browsers', 'visitors'), cmpRow('Sessions started, browsers', 'sessions_started'), cmpRow('Server errors', 'responses_5xx'))))) : null,
+      h('article', { class: 'card panel grid' }, panelHead('〽', 'Requests over time', h('span', { class: 'muted' }, range.label)),
+        trendChart(env, t.buckets, range, [['requests', 'Requests', '#30a7ff'], ['automated_requests', 'Automated', '#ffbe45'], ['page_views', 'Page views, browsers', '#ae75fc'],
+          ['responses_5xx', 'Server errors', '#fc526b']])),
       h('div', { class: 'grid grid-3' },
         h('article', { class: 'card panel' }, panelHead('▥', 'Answers'), bars(t.status_classes), h('div', { class: 'eyebrow section-gap' }, 'Methods'), bars(t.methods)),
-        h('article', { class: 'card panel' }, panelHead('◉', 'Where requests were seen'),
-          kv('Origin only', fmtCount(t.by_source.origin_only)),
-          kv('Edge only', logpush ? fmtCount(t.by_source.edge_only) : offValue('Cloudflare HTTP Logpush')),
-          kv('Edge and origin, merged', logpush ? fmtCount(t.by_source.edge_and_origin) : offValue('Cloudflare HTTP Logpush')),
-          kv('Not merged (ambiguous)', fmtCount(t.by_source.ambiguous_unmerged)), kv('Hand-written lines', fmtCount(t.by_source.legacy_lines)),
-          kv('Bytes sent, origin', isNum(t.response_bytes.origin_observed) ? `${fmtBytes(t.response_bytes.origin_observed)} over ${plural(t.response_bytes.origin_samples, 'request', 'requests')}` : 'Not measured'),
-          kv('Bytes sent, edge', logpush ? (isNum(t.response_bytes.edge_observed) ? fmtBytes(t.response_bytes.edge_observed) : 'Not measured') : offValue('Cloudflare HTTP Logpush')),
-          h('p', { class: 'note' }, 'Edge and origin measure different things and are never added together.')),
+        originCard(t),
         h('article', { class: 'card panel' }, panelHead('◎', 'Custom events'), bars(env.data.custom_events),
           h('p', { class: 'note' }, 'Events the app logs itself, such as a signup.'))),
       h('div', { class: 'grid grid-2-1' },
         h('article', { class: 'card panel' }, panelHead('▤', 'Top pages and routes'), routesTable(params, t.top_routes)),
         h('article', { class: 'card panel' }, panelHead('◎', 'Browsers'), bars(t.audience.browsers), h('div', { class: 'eyebrow section-gap' }, 'Countries'), bars(t.audience.countries))),
+      edgeCard(params, env, t.edge, range),
     ];
+  }
+
+  // originCard is requests at the origin by client, how each was classified, what was left out and the bytes sent.
+  function originCard(t) {
+    const total = Object.values(t.traffic_classes).reduce((n, x) => n + x, 0);
+    const b = t.classification_basis;
+    return h('article', { class: 'card panel' }, panelHead('◉', 'Clients at the origin'),
+      Object.keys(CLASS).map((k) => kv(CLASS[k], `${fmtCount(t.traffic_classes[k])}${total ? ` · ${fmtPct(t.traffic_classes[k] / total * 100, 0)}` : ''}`)),
+      h('div', { class: 'eyebrow section-gap' }, 'Classified'), Object.keys(BASIS).map((k) => (b[k] ? kv(BASIS[k], fmtCount(b[k])) : null)),
+      h('div', { class: 'eyebrow section-gap' }, 'Excluded, not counted above'),
+      t.exclusions.length ? t.exclusions.map((x) => kv(EXCLUSION[x.name] || words(x.name), fmtCount(x.count))) : h('div', { class: 'muted small' }, 'None.'),
+      kv('Bytes sent', isNum(t.response_bytes.origin_observed) ? `${fmtBytes(t.response_bytes.origin_observed)} over ${plural(t.response_bytes.origin_samples, 'request', 'requests')}` : 'Not measured'),
+      h('p', { class: 'note' }, 'Requests the services logged. Imported history and the edge\'s estimate are never added to these.'));
+  }
+
+  // edgeCard is Cloudflare's estimate in full: sampled, cached answers included, never added to the origin's counts.
+  function edgeCard(params, env, e, range) {
+    const head = panelHead('☁', 'At the edge, estimated', h('span', { class: 'muted' }, 'Cloudflare'));
+    if (!e) {
+      return h('article', { class: 'card panel' }, head, h('div', { class: 'all-clear off' }, h('i', { class: 'dot not_connected' }),
+        collected(env, 'cloudflare_edge') ? 'No edge estimate covers this range.' : 'Not collected: Tide\'s edge source is off, so edge figures are unknown here, not zero.'));
+    }
+    const est = (n) => `≈ ${fmtCount(n)}`;
+    return h('article', { class: 'card panel grid' }, head,
+      h('div', { class: 'grid grid-auto' },
+        statTile('Estimated requests', 'network', est(e.estimated_requests), `${est(e.served_from_cache)} from cache`),
+        statTile('Automated at the edge', 'target', est(e.traffic_classes.automated), `${est(e.ai_requests)} from AI agents`),
+        statTile('Bytes sent', 'disk', `≈ ${fmtBytes(e.estimated_bytes)}`, isNum(e.mean_sample_interval) ? `1 in ${e.mean_sample_interval.toFixed(1)} requests sampled, on average` : ''),
+        statTile('Excluded', 'alert', est(e.excluded_requests), e.exclusions.map((x) => `${EXCLUSION[x.name] || words(x.name)} ${fmtCount(x.count)}`).join(' · ') || 'None')),
+      trendChart(env, e.trend, range, [['estimated_requests', 'Estimated requests', '#27d3d3'], ['automated_requests', 'Automated', '#ffbe45'], ['served_from_cache', 'From cache', '#8fd14f']],
+        { height: 170, nullLabel: 'Before Tide\'s first edge estimate: unknown, not zero' }),
+      h('div', { class: 'grid grid-3' },
+        h('article', { class: 'card panel' }, panelHead('▣', 'Clients'), bars(Object.keys(CLASS).map((k) => ({ name: CLASS[k], count: e.traffic_classes[k] })), { fmt: est }),
+          h('div', { class: 'eyebrow section-gap' }, 'Cache'), bars(e.cache_statuses, { fmt: est })),
+        h('article', { class: 'card panel' }, panelHead('▥', 'Answers'), bars(e.status_classes, { fmt: est }),
+          h('div', { class: 'eyebrow section-gap' }, 'Hosts'), bars(e.hosts, { fmt: est })),
+        h('article', { class: 'card panel' }, panelHead('◇', 'Agents'), bars(e.agents.map((x) => ({ ...x, id: x.name, name: agentName(x.name) })), { fmt: est, hrefFor: (x) => link(`agents/${encodeURIComponent(x.id)}`, params) }),
+          h('div', { class: 'eyebrow section-gap' }, 'Top paths'), bars(e.top_paths, { fmt: est }))),
+      h('p', { class: 'note' }, 'Cloudflare\'s figures are estimated from samples and include answers served from its cache, so they count different things than the origin. ',
+        'They\'re shown apart and never added to origin counts. Every host\'s unfiltered traffic, imported history included, is on the ', h('a', { href: V.hashFor('spark') }, 'Spark'), ' page.'));
   }
 
   // routesTable is the busiest paths.
@@ -840,6 +1018,183 @@
       h('thead', null, h('tr', null, h('th', null, 'Path'), h('th', { class: 'num' }, 'Requests'), h('th', { class: 'num' }, 'Page views'))),
       h('tbody', null, routes.map((r) => h('tr', null, h('td', { class: 'mono-ish wrap' }, `${r.host || ''}${r.path}`),
         h('td', { class: 'num' }, fmtCount(r.requests)), h('td', { class: 'num' }, fmtCount(r.page_views)))))));
+  }
+
+  // ---------- Traffic ----------
+
+  async function viewTraffic({ params, range, get }) {
+    const project = params.get('project') || '';
+    const cq = clientQuery(params);
+    const env = await get('traffic', { project, bucket: range.bucket, ...cq });
+    V.setUpdated(env.generated_at);
+    const t = env.data;
+    const sum = (key) => t.buckets.reduce((n, b) => n + (isNum(b[key]) ? b[key] : 0), 0);
+    const filtered = cq.traffic || cq.agent || cq.verification;
+    return [
+      coverageBox(env, { what: 'Traffic' }),
+      h('div', { class: 'grid grid-kpis' },
+        statTile('Requests', 'network', fmtCount(sum('requests')), filtered ? 'Matching the chosen clients' : 'Every client, at the origin'),
+        statTile('Automated', 'target', fmtCount(sum('automated_requests')), 'Declared bots and tools', link('agents', params)),
+        statTile('Page views, browsers', 'logs', fmtCount(sum('page_views')), 'HTML pages browsers fetched'),
+        statTile('Server errors', 'errors', h('span', { class: sum('responses_5xx') ? 'red' : '' }, fmtCount(sum('responses_5xx'))), `${fmtCount(sum('responses_4xx'))} client errors (4xx)`),
+        statTile('Origin time, p95', 'gauge', isNum(t.origin_latency_ms.p95) ? `${Math.round(t.origin_latency_ms.p95)} ms` : '—',
+          isNum(t.origin_latency_ms.p50) ? `p50 ${Math.round(t.origin_latency_ms.p50)} ms over ${plural(t.origin_latency_ms.samples, 'request', 'requests')}` : 'No timed requests'),
+        statTile('Bytes sent', 'disk', isNum(t.response_bytes.origin_observed) ? fmtBytes(t.response_bytes.origin_observed) : '—',
+          isNum(t.response_bytes.origin_observed) ? `over ${plural(t.response_bytes.origin_samples, 'request', 'requests')}` : 'Not measured')),
+      h('article', { class: 'card panel grid' }, panelHead('〽', 'Requests at the origin', h('span', { class: 'muted' }, range.label)),
+        trendChart(env, t.buckets, range, [['requests', 'Requests', '#30a7ff'], ['automated_requests', 'Automated', '#ffbe45'], ['page_views', 'Page views, browsers', '#ae75fc'],
+          ['responses_5xx', 'Server errors', '#fc526b']])),
+      h('div', { class: 'grid grid-3' },
+        originCard(t),
+        h('article', { class: 'card panel' }, panelHead('▥', 'Answers'), bars(t.status_classes), h('div', { class: 'eyebrow section-gap' }, 'Methods'), bars(t.methods)),
+        h('article', { class: 'card panel' }, panelHead('◎', 'Browsers'), bars(t.audience.browsers), h('div', { class: 'eyebrow section-gap' }, 'Operating systems'),
+          bars(t.audience.operating_systems), h('div', { class: 'eyebrow section-gap' }, 'Countries'), bars(t.audience.countries),
+          h('p', { class: 'note' }, 'Browsers only, in coarse families.'))),
+      h('article', { class: 'card panel' }, panelHead('▤', 'Top pages and routes'), routesTable(params, t.top_routes)),
+      edgeCard(params, env, t.edge, range),
+      h('p', { class: 'note' }, 'These are the audience figures: requests Tide counts, excluded ones left out. The ', h('a', { href: V.hashFor('spark') }, 'Spark'),
+        ' page shows each host\'s operational traffic instead, every request included, with imported history.'),
+    ];
+  }
+
+  // ---------- Automated ----------
+
+  // verificationRow splits a count by verification, each part a link that filters by it.
+  function verificationBar(params, sub, v) {
+    const total = v.verified + v.failed + v.unverified + v.unidentified;
+    if (!total) return h('div', { class: 'muted small' }, 'No automated requests.');
+    const parts = [['verified', '#20d58a'], ['failed', '#fc526b'], ['unverified', '#8397b0'], ['unidentified', '#4b5d73']];
+    return h('div', null,
+      h('div', { class: 'stack-bar', role: 'img', 'aria-label': parts.map(([k]) => `${VERIFY[k]}: ${v[k]}`).join(', ') },
+        parts.map(([k, color]) => (v[k] ? h('span', { style: { width: `${v[k] / total * 100}%`, background: color }, title: `${VERIFY[k]}: ${fmtCount(v[k])}` }) : null))),
+      h('div', { class: 'legend' }, parts.map(([k, color]) => h('span', null, h('i', { style: { background: color } }),
+        k === 'unidentified' ? `${VERIFY[k]} ${fmtCount(v[k])}` : h('a', { href: link(sub, params, { verification: k }) }, `${VERIFY[k]} ${fmtCount(v[k])}`)))));
+  }
+
+  async function viewAgents({ params, range, get }) {
+    const project = params.get('project') || '', category = params.get('category') || '', verification = params.get('verification') || '';
+    const env = await get('agents', { project, category, verification, bucket: range.bucket });
+    V.setUpdated(env.generated_at);
+    const d = env.data;
+    const wrap = h('div', { class: 'scroll-x' });
+    const cols = [
+      { key: 'name', label: 'Agent', sort: (x) => x.agent.name, cell: (x) => h('td', { class: 'name-cell' }, agentLink(params, x.agent.id, x.agent.name),
+        h('div', { class: 'cov' }, [x.agent.operator, words(x.agent.category)].filter(Boolean).join(' · ')), x.agent.ai ? h('span', { class: 'chip tiny' }, 'AI') : null) },
+      { key: 'requests', label: 'Requests', num: true, sort: (x) => x.requests, cell: (x) => h('td', { class: 'num' }, fmtCount(x.requests),
+        d.requests ? h('div', { class: 'mini-bar' }, h('span', { style: { width: `${Math.max(1, x.requests / d.requests * 100)}%` } })) : null) },
+      { key: 'pages', label: 'Pages', num: true, title: 'HTML pages fetched', sort: (x) => x.html_pages, cell: (x) => h('td', { class: 'num' }, fmtCount(x.html_pages)) },
+      { key: 'errors', label: '4xx / 5xx', num: true, sort: (x) => x.responses_4xx + x.responses_5xx, cell: (x) => h('td', { class: `num ${x.responses_5xx ? 'red' : ''}` }, `${fmtCount(x.responses_4xx)} / ${fmtCount(x.responses_5xx)}`) },
+      { key: 'bytes', label: 'Bytes', num: true, sort: (x) => x.response_bytes || 0, cell: (x) => h('td', { class: 'num' }, isNum(x.response_bytes) ? fmtBytes(x.response_bytes) : '—') },
+      { key: 'verified', label: 'Verified', num: true, sort: (x) => x.verification.verified, cell: (x) => h('td', { class: 'num' },
+        x.agent.verifiable ? fmtCount(x.verification.verified) : h('span', { class: 'muted', title: 'Its operator publishes no address list, so it can\'t be verified' }, 'n/a')) },
+      { key: 'failed', label: 'Failed', num: true, title: 'Claimed the name from an address not on the operator\'s list', sort: (x) => x.verification.failed,
+        cell: (x) => h('td', { class: `num ${x.verification.failed ? 'yellow' : ''}` }, fmtCount(x.verification.failed)) },
+      { key: 'edge', label: 'At the edge', num: true, title: 'Cloudflare\'s estimate; never added to the origin\'s', sort: (x) => x.edge_estimated_requests || 0,
+        cell: (x) => h('td', { class: 'num' }, isNum(x.edge_estimated_requests) ? `≈ ${fmtCount(x.edge_estimated_requests)}` : '—') },
+      { key: 'last', label: 'Last seen', num: true, sort: (x) => Date.parse(x.last_seen), cell: (x) => h('td', { class: 'num', title: fmtFull(x.last_seen) }, ago(x.last_seen)) },
+    ];
+    const draw = () => wrap.replaceChildren(h('table', { class: 'table' }, h('thead', null, sortHeader('a-agents', cols, draw)),
+      h('tbody', null, sortRows('a-agents', d.agents, cols).map((x) => h('tr', null, cols.map((c) => c.cell(x)))))));
+    if (d.agents.length) draw();
+    return [
+      coverageBox(env, { what: 'Automated traffic' }),
+      h('div', { class: 'grid grid-kpis' },
+        statTile('Automated requests', 'target', fmtCount(d.requests), category ? `In ${categoryName(category)}` : 'Declared bots, at the origin'),
+        statTile('From AI agents', 'chart', fmtCount(d.ai_requests), 'Crawlers, search, assistants', link('agents', params, { category: 'ai' })),
+        statTile('Verified', 'alert', h('span', { class: 't-healthy' }, fmtCount(d.verification.verified)), 'On the operator\'s list', link('agents', params, { verification: 'verified' })),
+        statTile('Failed verification', 'errors', h('span', { class: d.verification.failed ? 't-degraded' : '' }, fmtCount(d.verification.failed)), 'Name used from elsewhere',
+          link('agents', params, { verification: 'failed' })),
+        statTile('Unverified', 'search', fmtCount(d.verification.unverified), 'No list to check', link('agents', params, { verification: 'unverified' })),
+        statTile('Unidentified bots', 'network', fmtCount(d.verification.unidentified), 'Not in the catalog')),
+      h('article', { class: 'card panel grid' }, panelHead('〽', 'Automated requests over time', h('span', { class: 'muted' }, range.label)),
+        trendChart(env, d.trend, range, [['requests', 'Automated', '#ffbe45'], ['ai_requests', 'AI agents', '#ae75fc'], ['failed_verification', 'Failed verification', '#fc526b']]),
+        verificationBar(params, 'agents', d.verification)),
+      h('article', { class: 'card panel' }, panelHead('◇', 'Agents', h('span', { class: 'muted' }, plural(d.agents.length, 'agent', 'agents'))),
+        d.agents.length ? wrap : h('div', { class: 'empty' }, 'No named agent in this range.'),
+        h('p', { class: 'note' }, 'An agent is named by the User-Agent it declares, which anyone can copy. Verified means the request came from an address on the operator\'s published list; ',
+          'failed means it claimed the name from somewhere else. An agent whose operator publishes no list stays unverified.')),
+      h('div', { class: 'grid grid-3' },
+        h('article', { class: 'card panel' }, panelHead('▣', 'Categories'),
+          d.categories.length ? h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
+            h('thead', null, h('tr', null, h('th', null, 'Category'), h('th', { class: 'num' }, 'Requests'), h('th', { class: 'num' }, 'Agents'))),
+            h('tbody', null, d.categories.map((c) => h('tr', null,
+              h('td', null, h('a', { href: link('agents', params, { category: c.category }) }, words(c.category)), c.ai ? h('span', { class: 'chip tiny' }, 'AI') : null,
+                h('div', { class: 'cov' }, categoryText(c.category))),
+              h('td', { class: 'num' }, fmtCount(c.requests)), h('td', { class: 'num' }, fmtCount(c.agents)))))))
+            : h('div', { class: 'empty' }, 'None in this range.')),
+        h('article', { class: 'card panel' }, panelHead('◎', 'Operators'), bars(d.operators),
+          h('div', { class: 'eyebrow section-gap' }, 'Unidentified bots, by the name they declare'), bars(d.unidentified),
+          h('p', { class: 'note' }, 'Names as declared, not verified: Tide doesn\'t know these bots.')),
+        h('article', { class: 'card panel' }, panelHead('▥', 'Answers'), bars(d.status_classes), h('div', { class: 'eyebrow section-gap' }, 'Projects'),
+          bars(namedProjects(d.projects), { hrefFor: (x) => link(`projects/${encodeURIComponent(x.id)}`, params) }),
+          kv('Bytes sent', isNum(d.response_bytes.origin_observed) ? fmtBytes(d.response_bytes.origin_observed) : 'Not measured'))),
+      h('article', { class: 'card panel' }, panelHead('▤', 'Paths automated agents fetched'), routesTable(params, d.top_paths)),
+      edgeCard(params, env, d.edge, range),
+      catalogCard(params),
+    ];
+  }
+
+  // namedProjects labels project counts with the projects' names.
+  const namedProjects = (list) => list.map((x) => ({ ...x, id: x.name, name: projectName(x.name) }));
+
+  // categoryText is a category's description from the catalog.
+  const categoryText = (id) => ((catalog && catalog.categories.find((c) => c.id === id)) || {}).description || '';
+
+  // catalogCard is what Tide recognizes: its agents by category, and the AI products it counts referrals from.
+  function catalogCard(params) {
+    if (!catalog) return h('article', { class: 'card panel' }, panelHead('☰', 'Catalog'), h('div', { class: 'empty' }, 'Tide\'s catalog couldn\'t be read.'));
+    const byCat = new Map();
+    for (const a of catalog.agents) byCat.set(a.category, [...(byCat.get(a.category) || []), a]);
+    return h('article', { class: 'card panel' }, panelHead('☰', 'What Tide recognizes', h('span', { class: 'muted' }, plural(catalog.agents.length, 'agent', 'agents'))),
+      h('div', { class: 'kv-grid' }, catalog.categories.filter((c) => byCat.has(c.id)).map((c) => kv(h('span', { title: c.description }, words(c.id)),
+        h('span', null, byCat.get(c.id).map((a, i) => [i ? ', ' : '', agentLink(params, a.id, a.name)]))))),
+      h('div', { class: 'eyebrow section-gap' }, 'AI products counted as referrers'),
+      h('div', { class: 'chips' }, catalog.ai_services.map((x) => h('span', { class: 'chip', title: x.hosts.join(', ') }, `${x.name} · ${x.operator}`))),
+      catalog.notes.length ? h('ul', { class: 'notes' }, catalog.notes.map((n) => h('li', null, n))) : null);
+  }
+
+  async function viewAgent({ params, arg, range, get }) {
+    const project = params.get('project') || '', verification = params.get('verification') || '';
+    let env;
+    try {
+      env = await get(`agents/${encodeURIComponent(arg)}`, { project, verification, bucket: range.bucket });
+    } catch (err) {
+      if (err.status === 404) return [h('div', { class: 'card panel' }, panelHead('◇', 'No such agent'), h('p', null, err.message),
+        h('a', { class: 'btn', href: link('agents', params) }, 'Every agent'))];
+      throw err;
+    }
+    V.setUpdated(env.generated_at);
+    const d = env.data, st = d.stats, a = st.agent;
+    return [
+      coverageBox(env, { what: a.name }),
+      h('article', { class: 'card panel summary' },
+        panelHead('◇', a.name, a.ai ? h('span', { class: 'pill' }, 'AI agent') : null),
+        h('div', { class: 'kv-grid' }, kv('Operator', a.operator || h('span', { class: 'muted' }, 'None: a tool or library')), kv('Category', words(a.category)),
+          kv('Purpose', a.purpose), kv('Can be verified', a.verifiable ? 'Yes: its operator publishes its addresses' : 'No: no published address list'),
+          kv('First seen', fmtFull(st.first_seen)), kv('Last seen', `${fmtFull(st.last_seen)} (${ago(st.last_seen)})`),
+          kv('Projects', h('span', null, st.projects.map((p, i) => [i ? ', ' : '', projectLink(params, p)])))),
+        h('div', { class: 'quick-links' },
+          h('a', { class: 'btn', href: link('journeys', params, { traffic: 'automated', agent: a.id }) }, icon('pulse', 15), 'Its sessions'),
+          h('a', { class: 'btn', href: link('events', params, { kind: 'http', agent: a.id }) }, icon('logs', 15), 'Its requests'),
+          h('a', { class: 'btn', href: link('agents', params, { category: a.category }) }, icon('target', 15), `Every ${words(a.category)}`))),
+      h('div', { class: 'grid grid-kpis' },
+        statTile('Requests', 'network', fmtCount(st.requests), `${fmtCount(st.html_pages)} HTML pages`),
+        statTile('Verified', 'alert', a.verifiable ? h('span', { class: 't-healthy' }, fmtCount(st.verification.verified)) : 'n/a', a.verifiable ? 'From its operator\'s addresses' : 'No list to check'),
+        statTile('Failed verification', 'errors', h('span', { class: st.verification.failed ? 't-degraded' : '' }, fmtCount(st.verification.failed)), 'Claimed the name from elsewhere'),
+        statTile('Errors', 'errors', h('span', { class: st.responses_5xx ? 'red' : '' }, `${fmtCount(st.responses_4xx)} / ${fmtCount(st.responses_5xx)}`), '4xx / 5xx'),
+        statTile('Bytes sent', 'disk', isNum(st.response_bytes) ? fmtBytes(st.response_bytes) : '—', `to ${plural(st.visitors, 'visitor', 'visitors')}`),
+        statTile('At the edge', 'globe', isNum(st.edge_estimated_requests) ? `≈ ${fmtCount(st.edge_estimated_requests)}` : '—', 'Estimated; never added to the origin\'s')),
+      h('article', { class: 'card panel grid' }, panelHead('〽', 'Requests over time', h('span', { class: 'muted' }, range.label)),
+        trendChart(env, d.trend, range, [['requests', 'Requests', '#ffbe45'], ['failed_verification', 'Failed verification', '#fc526b']]),
+        verificationBar(params, `agents/${encodeURIComponent(a.id)}`, st.verification)),
+      h('div', { class: 'grid grid-2-1' },
+        h('article', { class: 'card panel' }, panelHead('▤', 'Paths it fetched'), routesTable(params, d.top_paths)),
+        h('article', { class: 'card panel' }, panelHead('▥', 'Answers'), bars(d.status_classes), h('div', { class: 'eyebrow section-gap' }, 'Projects'),
+          bars(namedProjects(d.projects), { hrefFor: (x) => link(`projects/${encodeURIComponent(x.id)}`, params) }))),
+      h('article', { class: 'card panel' }, panelHead('▤', 'Recent requests', h('span', { class: 'muted' }, 'Newest first')),
+        d.recent.length ? h('div', { class: 'timeline' }, d.recent.map((e) => eventRow(params, e))) : h('div', { class: 'empty' }, 'None in this range.')),
+      edgeCard(params, env, d.edge, range),
+    ];
   }
 
   // ---------- Acquisition ----------
@@ -853,6 +1208,7 @@
       coverageBox(ref, { what: 'Referrals' }),
       h('div', { class: 'grid grid-auto' },
         statTile('Direct or unknown', 'target', fmtCount(r.direct_or_unknown_sessions), 'Sessions with no referrer'),
+        statTile('From AI products', 'chart', fmtCount(r.ai_referrals.reduce((n, x) => n + x.sessions, 0)), plural(r.ai_referrals.length, 'product', 'products')),
         statTile('From other sites', 'globe', fmtCount(r.external_referrers.reduce((n, x) => n + x.count, 0)), plural(r.external_referrers.length, 'site', 'sites')),
         statTile('From Spark\'s own sites', 'network', fmtCount(r.internal_referrers.reduce((n, x) => n + x.count, 0)), 'Internal referrers'),
         statTile('Moves between projects', 'chart', fmtCount(t.flows.reduce((n, f) => n + f.total, 0)), `${fmtCount(t.flows.reduce((n, f) => n + f.observed_referrer, 0))} observed`)),
@@ -860,8 +1216,10 @@
         h('div', { class: 'legend' }, h('span', null, h('i', { class: 'obs-key' }), 'Observed referrer'), h('span', null, h('i', { class: 'inf-key' }), 'Inferred from timing')),
         h('p', { class: 'note' }, 'Observed means the next page named the previous one as its referrer. Inferred means it came next in time without one: likely, not proven.')),
       h('div', { class: 'grid grid-1-1' }, flowCard(params, { value: tr }), overlapCard(params, t.visitor_overlap)),
+      h('p', { class: 'note' }, 'Browser sessions only: where people came from, not where automated agents did.'),
       h('div', { class: 'grid grid-3' },
-        h('article', { class: 'card panel' }, panelHead('◎', 'Other sites'), bars(r.external_referrers, { max: 12 })),
+        h('article', { class: 'card panel' }, panelHead('◎', 'Other sites'), bars(r.external_referrers, { max: 12 }),
+          h('div', { class: 'eyebrow section-gap' }, 'Of which AI products'), aiReferralBars(r.ai_referrals)),
         h('article', { class: 'card panel' }, panelHead('◎', 'Spark\'s own sites'), bars(r.internal_referrers, { max: 12 })),
         h('article', { class: 'card panel' }, panelHead('▤', 'Landing pages'), r.landing_pages.length
           ? h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
@@ -936,7 +1294,7 @@
 
   async function viewEvents({ params, range, get }) {
     const f = { project: params.get('project') || '', kind: params.get('kind') || '', order: params.get('order') || 'desc',
-      visitor: params.get('visitor') || '', session: params.get('session') || '' };
+      visitor: params.get('visitor') || '', session: params.get('session') || '', ...clientQuery(params) };
     for (const [k] of EVENT_FIELDS) f[k] = params.get(k) || '';
     const query = { ...f, limit: 100 };
     const [env, sec] = await Promise.all([get('events', query), soft(get('security', { project: f.project, host: f.host }))]);
@@ -944,7 +1302,7 @@
     const form = h('form', { class: 'filters', onsubmit: (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
-      const next = { kind: fd.get('kind'), order: fd.get('order'), visitor: f.visitor, session: f.session };
+      const next = { kind: fd.get('kind'), order: fd.get('order'), visitor: f.visitor, session: f.session, ...clientQuery(params) };
       for (const [k] of EVENT_FIELDS) next[k] = String(fd.get(k) || '').trim();
       location.hash = link('events', params, next);
     } },
@@ -1008,7 +1366,8 @@
     }
     V.setUpdated(st.value.generated_at);
     const d = st.value.data;
-    const sources = src.value ? src.value.data : d.sources;
+    const all = src.value ? src.value.data : d.sources;
+    const sources = all.filter((x) => !auxiliary(x)), aux = all.filter(auxiliary);
     return [
       h('div', { class: 'grid grid-kpis' },
         healthTile,
@@ -1021,30 +1380,63 @@
         d.attention.length ? d.attention.map((a) => h('div', { class: 'attn' }, h('i', { class: 'dot warn' }), h('div', { class: 'attn-body' }, h('div', { class: 'attn-title' }, a))))
           : h('div', { class: 'all-clear' }, h('i', { class: 'dot healthy' }), 'Tide reports nothing needing attention.')),
       h('article', { class: 'card panel' }, panelHead('◉', 'Sources'), sourcesTable(sources),
-        h('p', { class: 'note' }, `Durable counters run ${d.counter_semantics.durable}; runtime ones ${d.counter_semantics.runtime}. A source that is off is not collected: its counts are unknown, not zero.`)),
+        h('p', { class: 'note' }, 'Delay is how late a source is; quiet is only how long ago its newest event happened, which is long on a quiet night and says nothing about a fault. ',
+          `Durable counters run ${d.counter_semantics.durable}; runtime ones ${d.counter_semantics.runtime}. A source that is off is not collected: its counts are unknown, not zero.`)),
+      auxCard(aux),
       storageCard(sto),
     ];
   }
 
-  // sourcesTable is each source partition's state, lag and counters.
+  // sourcesTable is each source partition's state, delay, quiet time, history pass and counters.
   function sourcesTable(list) {
     return h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
-      h('thead', null, h('tr', null, ['Source', 'State', 'Newest event', 'Lag', 'Last read', 'Received', 'Accepted', 'Ignored', 'Duplicates', 'Malformed', 'Suppressed']
+      h('thead', null, h('tr', null, ['Source', 'State', 'Delay', 'Quiet for', 'Last read', 'Received', 'Accepted', 'Ignored', 'Duplicates', 'Malformed', 'Suppressed']
         .map((t, i) => h('th', { class: i >= 2 ? 'num' : '' }, t)))),
       h('tbody', null, list.map((x) => {
         const [sst, word] = SOURCE_STATE[x.state] || ['unknown', x.state];
         const off = x.state === 'disabled';
         const c = (v) => h('td', { class: 'num' }, off ? h('span', { class: 'muted' }, '—') : fmtCount(v));
         return h('tr', null,
-          h('td', { class: 'name-cell' }, sourceName(x.source), h('div', { class: 'cov' }, `${x.partition} · ${x.capability.replace(/_/g, ' ')}`),
+          h('td', { class: 'name-cell' }, sourceName(x.source), h('div', { class: 'cov' }, `${x.partition} · ${words(x.capability)}`),
             x.note ? h('div', { class: 'cov' }, x.note) : null, x.last_error ? h('div', { class: 'cov t-down' }, x.last_error) : null,
+            backfillText(x.backfill),
             x.runtime && x.runtime.state === 'misconfigured' ? h('div', { class: 'cov t-degraded' }, 'Enabled in Tide\'s settings without its token') : null),
           h('td', null, badge(sst, word), x.consecutive_failures ? h('div', { class: 'cov' }, plural(x.consecutive_failures, 'failure', 'failures'), ' in a row') : null),
-          h('td', { class: 'num', title: x.newest_event_at ? fmtFull(x.newest_event_at) : '' }, x.newest_event_at ? ago(x.newest_event_at) : '—'),
-          h('td', { class: 'num' }, isNum(x.lag_seconds) ? fmtSeconds(x.lag_seconds) : '—'),
+          h('td', { class: 'num', title: x.caught_up_at ? `Last reached its newest data ${fmtFull(x.caught_up_at)}` : '' }, isNum(x.delay_seconds) ? fmtSeconds(x.delay_seconds) : '—'),
+          h('td', { class: 'num', title: x.newest_event_at ? `Newest event ${fmtFull(x.newest_event_at)}` : '' }, isNum(x.seconds_since_newest_event) ? fmtSeconds(x.seconds_since_newest_event) : '—'),
           h('td', { class: 'num', title: x.last_success_at ? fmtFull(x.last_success_at) : '' }, x.last_success_at ? ago(x.last_success_at) : (off ? 'off' : 'never')),
           c(x.durable.received), c(x.durable.accepted), c(x.durable.ignored), c(x.durable.deduplicated), c(x.durable.malformed), c(x.durable.suppressed));
       }))));
+  }
+
+  // backfillText is a one-time pass over a source's history: its range and progress.
+  function backfillText(b) {
+    if (!b) return null;
+    const span = b.from && b.to ? ` over ${new Date(b.from).toLocaleDateString()} to ${new Date(b.to).toLocaleDateString()}` : '';
+    if (b.state === 'complete') return h('div', { class: 'cov' }, `History read${span}${b.completed_at ? `, finished ${ago(b.completed_at)}` : ''}`);
+    return h('div', { class: 'cov t-updating' }, `Reading its history${span}: ${isNum(b.progress) ? fmtPct(b.progress * 100, 0) : 'progress unknown'}`);
+  }
+
+  // auxCard is what only supports the sources: history passes and the address lists verification checks against.
+  function auxCard(aux) {
+    const lists = catalog ? catalog.verification_lists : [];
+    if (!aux.length && !lists.length) return null;
+    const row = (x) => {
+      const [sst, word] = SOURCE_STATE[x.state] || ['unknown', x.state];
+      const list = x.source === 'verification' ? lists.find((l) => l.id === x.partition) : null;
+      return h('tr', null,
+        h('td', { class: 'name-cell' }, x.source === 'verification' ? `${(list && list.operator) || x.partition}'s address list` : `${sourceName(x.source)} history`,
+          h('div', { class: 'cov' }, `${x.partition} · ${words(x.capability)}`), list ? h('div', { class: 'cov' }, `${plural(list.prefixes, 'address range', 'address ranges')} · checks ${list.agents.map(agentName).join(', ')}`) : null,
+          list && list.last_error ? h('div', { class: 'cov t-down' }, list.last_error) : null, backfillText(x.backfill)),
+        h('td', null, badge(sst, word)),
+        h('td', { class: 'num' }, isNum(x.delay_seconds) ? fmtSeconds(x.delay_seconds) : '—'),
+        h('td', { class: 'num', title: x.last_success_at ? fmtFull(x.last_success_at) : '' }, x.last_success_at ? ago(x.last_success_at) : 'never'));
+    };
+    return h('article', { class: 'card panel' }, panelHead('⛓', 'History and address lists'),
+      h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
+        h('thead', null, h('tr', null, ['Partition', 'State', 'Overdue by', 'Last loaded'].map((t, i) => h('th', { class: i >= 2 ? 'num' : '' }, t)))),
+        h('tbody', null, aux.map(row)))),
+      h('p', { class: 'note' }, 'These support the sources and never decide whether an answer is complete. An agent whose operator\'s list isn\'t loaded stays unverified, never verified.'));
   }
 
   // storageCard is Tide's size against its thresholds, its growth and what takes the room.
