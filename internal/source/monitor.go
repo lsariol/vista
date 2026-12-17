@@ -266,63 +266,6 @@ type ProjectDiskUse struct {
 	VolumeBytes    int64  `json:"volume_bytes"`
 }
 
-// SonarApps is Sonar's GET /v1/monitor/apps: the reports apps serve.
-type SonarApps struct {
-	Days     int          `json:"days"`
-	Projects []AppProject `json:"projects"`
-}
-
-// AppProject is one project's report.
-type AppProject struct {
-	Project   string        `json:"project"`
-	Reporters []AppReporter `json:"reporters"`
-	Counters  []AppCounter  `json:"counters"`
-	Checks    []AppCheck    `json:"checks"`
-	Changes   []AppChange   `json:"changes"`
-}
-
-// AppReporter is a container that serves a report.
-type AppReporter struct {
-	Service   string     `json:"service"`
-	Container string     `json:"container"`
-	ReadAt    *time.Time `json:"read_at"`
-	Error     *string    `json:"error"`
-}
-
-// AppCounter is one counter over the window, with its days.
-type AppCounter struct {
-	Name  string     `json:"name"`
-	Total int64      `json:"total"`
-	Days  []CountDay `json:"days"`
-}
-
-// CountDay is a counter's total on one UTC day.
-type CountDay struct {
-	Date  string `json:"date"`
-	Total int64  `json:"total"`
-}
-
-// AppCheck is one of an app's own checks now. Message is the app's text.
-type AppCheck struct {
-	Service string    `json:"service"`
-	Name    string    `json:"name"`
-	OK      bool      `json:"ok"`
-	Message string    `json:"message"`
-	Since   time.Time `json:"since"`
-}
-
-// AppChange is a check changing in the window.
-type AppChange struct {
-	Service string    `json:"service"`
-	Name    string    `json:"name"`
-	At      time.Time `json:"at"`
-	OK      bool      `json:"ok"`
-	Message string    `json:"message"`
-}
-
-// appDays is how many days of app counters Vista asks for.
-const appDays = 30
-
 // sonarGet reads one of Sonar's monitor answers at path.
 func sonarGet[T any](path string, q url.Values) func(*apiClient) func(context.Context) (T, error) {
 	return func(c *apiClient) func(context.Context) (T, error) {
@@ -339,7 +282,6 @@ var (
 	sonarConditions = sonarGet[SonarConditions]("/v1/monitor/conditions", nil)
 	sonarDatabases  = sonarGet[SonarDatabases]("/v1/monitor/databases", url.Values{"range": {"1h"}})
 	sonarDisk       = sonarGet[SonarDisk]("/v1/monitor/disk", url.Values{"range": {"7d"}})
-	sonarApps       = sonarGet[SonarApps]("/v1/monitor/apps", url.Values{"days": {strconv.Itoa(appDays)}})
 )
 
 // sonarStates reads Sonar's state changes over range r.

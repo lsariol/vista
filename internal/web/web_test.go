@@ -60,8 +60,6 @@ func fakeSources(t *testing.T) (*httptest.Server, *[]string) {
 			io.WriteString(w, `{"now":{"max_connections":100,"connections":7,"databases":[{"name":"lys_db","project":"lys","size_bytes":5000,"connections":3,"active":1}]}}`)
 		case "/v1/monitor/disk":
 			io.WriteString(w, `{"now":{"totals":{"image_bytes":10},"projects":[{"project":"lys","data_bytes":42,"image_bytes":7}]}}`)
-		case "/v1/monitor/apps":
-			io.WriteString(w, `{"days":30,"projects":[]}`)
 		case "/v1/monitor/states":
 			io.WriteString(w, `{"range":"24h","projects":[{"project":"lys","spans":[{"state":"down","start":"2026-11-18T09:00:00Z","end":"2026-11-18T09:20:00Z","observed_minutes":20,
 				"services":[{"service":"lys","state":"down","minutes":20}],"checks":[]},{"state":"operational","start":"2026-11-18T09:20:00Z","end":"2026-11-18T12:00:00Z","observed_minutes":160,"services":[],"checks":[]}]}]}`)
@@ -365,7 +363,7 @@ func TestWriteJSONAnswers500WhenItCantEncode(t *testing.T) {
 	}
 }
 
-// TestOverviewReadsTrafficFromTide reads every host's traffic from Tide in one cached request, and never asks Sonar for it.
+// TestOverviewReadsTrafficFromTide reads every host's traffic from Tide in one cached request, and never asks Sonar for traffic or app reports.
 func TestOverviewReadsTrafficFromTide(t *testing.T) {
 	h, st := newTideHandler(t)
 	for range 2 {
@@ -396,8 +394,8 @@ func TestOverviewReadsTrafficFromTide(t *testing.T) {
 	hs, seen := newTestHandler(t, true)
 	get(hs, "/api/v1/overview?range=24h")
 	for _, p := range *seen {
-		if strings.HasPrefix(p, "/v1/monitor/traffic") {
-			t.Errorf("Vista asked Sonar for traffic: %s", p)
+		if strings.HasPrefix(p, "/v1/monitor/traffic") || strings.HasPrefix(p, "/v1/monitor/apps") {
+			t.Errorf("Vista asked Sonar for what it no longer reads: %s", p)
 		}
 	}
 }

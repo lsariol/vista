@@ -123,7 +123,7 @@ func TestAnalyticsWithoutTide(t *testing.T) {
 	for _, s := range o.Sources {
 		ids = append(ids, s.ID+":"+string(s.State))
 	}
-	if strings.Join(ids, ",") != "sonar:ok,blackbox:ok,lighthouse:ok,tide:not_connected,apps:not_connected" {
+	if strings.Join(ids, ",") != "sonar:ok,blackbox:ok,lighthouse:ok,tide:not_connected" {
 		t.Errorf("sources: %v", ids)
 	}
 }
