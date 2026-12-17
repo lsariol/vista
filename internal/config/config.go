@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"strings"
@@ -25,6 +26,10 @@ type Config struct {
 	BlackboxToken   string
 	LighthouseURL   string
 	LighthouseToken string
+
+	// Tide's analytics API; without Access it may only be a local stand-in, since it shows visitors' addresses.
+	TideURL   string
+	TideToken string
 }
 
 // AccessEnabled reports whether requests must carry a Cloudflare Access token.
@@ -52,6 +57,8 @@ func Load(getenv func(string) string) (Config, error) {
 		BlackboxToken:   get("VISTA_BLACKBOX_TOKEN", ""),
 		LighthouseURL:   strings.TrimRight(get("VISTA_LIGHTHOUSE_URL", ""), "/"),
 		LighthouseToken: get("VISTA_LIGHTHOUSE_TOKEN", ""),
+		TideURL:         strings.TrimRight(get("VISTA_TIDE_URL", ""), "/"),
+		TideToken:       get("VISTA_TIDE_TOKEN", ""),
 	}
 
 	var problems []error
@@ -72,6 +79,7 @@ func Load(getenv func(string) string) (Config, error) {
 		{"VISTA_SONAR_URL", c.SonarURL},
 		{"VISTA_BLACKBOX_URL", c.BlackboxURL},
 		{"VISTA_LIGHTHOUSE_URL", c.LighthouseURL},
+		{"VISTA_TIDE_URL", c.TideURL},
 	} {
 		if u.value == "" {
 			continue
@@ -90,8 +98,28 @@ func Load(getenv func(string) string) (Config, error) {
 	if c.LighthouseToken != "" && c.LighthouseURL == "" {
 		problems = append(problems, errors.New("VISTA_LIGHTHOUSE_TOKEN is set without VISTA_LIGHTHOUSE_URL"))
 	}
+	if c.TideToken != "" && c.TideURL == "" {
+		problems = append(problems, errors.New("VISTA_TIDE_TOKEN is set without VISTA_TIDE_URL"))
+	}
+	if c.TideURL != "" && !c.AccessEnabled() && !isLoopback(c.TideURL) {
+		problems = append(problems, fmt.Errorf("VISTA_TIDE_URL is %q while Cloudflare Access is off: without sign-in Vista only reads a local stand-in such as http://localhost:2598, since Tide shows visitors' addresses", c.TideURL))
+	}
 	if err := errors.Join(problems...); err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
 	return c, nil
+}
+
+// isLoopback reports whether an address's host is this machine.
+func isLoopback(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

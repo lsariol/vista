@@ -121,6 +121,7 @@ func runServe(args []string) int {
 		{"sonar", cfg.SonarURL != "" && cfg.SonarToken != ""},
 		{"blackbox", cfg.BlackboxURL != "" && cfg.BlackboxToken != ""},
 		{"lighthouse", cfg.LighthouseURL != "" && cfg.LighthouseToken != ""},
+		{"tide", cfg.TideURL != "" && cfg.TideToken != ""},
 	} {
 		if !s.connected {
 			log.Warn("source not connected", "component", "source", "source", s.name)

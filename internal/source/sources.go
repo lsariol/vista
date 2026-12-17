@@ -32,9 +32,13 @@ type Set struct {
 	LighthouseProjects *Cached[[]LighthouseProject]
 	Deployments        map[string]*Cached[[]LighthouseDeployment] // by range
 
-	sonar      *apiClient // nil when Sonar isn't connected
-	blackbox   *apiClient // nil when Blackbox isn't connected
-	lighthouse *apiClient // nil when Lighthouse isn't connected
+	TideStatus *Cached[TideEnvelope[TideStatus]] // Tide's own health, for the Sources page
+
+	sonar      *apiClient    // nil when Sonar isn't connected
+	blackbox   *apiClient    // nil when Blackbox isn't connected
+	lighthouse *apiClient    // nil when Lighthouse isn't connected
+	tide       *apiClient    // nil when Tide isn't connected; never cached past TideStatus
+	tideSem    chan struct{} // bounds Vista's calls to Tide at once
 }
 
 // Sonar's and Blackbox's Cove keys for Vista's tokens, named in error messages.
@@ -111,8 +115,25 @@ func NewSet(cfg config.Config, log *slog.Logger) *Set {
 		}
 		s.Deployments[r] = NewCached("lighthouse", "Lighthouse", 30*time.Second, deploys, lhMissing, log)
 	}
+
+	s.tideSem = make(chan struct{}, tideSlots)
+	if cfg.TideURL != "" && cfg.TideToken != "" {
+		s.tide = newAPIClient("Tide", cfg.TideURL, cfg.TideToken, TideTokenKey)
+		s.tide.http.Timeout = tideTimeout
+	}
+	tideMissing := "Set VISTA_TIDE_URL and VISTA_TIDE_TOKEN (Cove key " + TideTokenKey + ")."
+	var tideStatus func(context.Context) (TideEnvelope[TideStatus], error)
+	if s.tide != nil {
+		tideStatus = func(ctx context.Context) (TideEnvelope[TideStatus], error) {
+			return TideGet[TideStatus](ctx, s, "/v1/status", TideQuery{})
+		}
+	}
+	s.TideStatus = NewCached("tide", "Tide", 15*time.Second, tideStatus, tideMissing, log)
 	return s
 }
+
+// TideConnected reports whether Vista has Tide's address and token.
+func (s *Set) TideConnected() bool { return s.tide != nil }
 
 // LighthouseConnected reports whether Vista has Lighthouse's address and token.
 func (s *Set) LighthouseConnected() bool { return s.lighthouse != nil }

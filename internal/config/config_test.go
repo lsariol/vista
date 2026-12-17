@@ -60,3 +60,31 @@ func TestRefusals(t *testing.T) {
 		}
 	}
 }
+
+// TestTide reads Tide's settings, and without Access accepts only a local stand-in.
+func TestTide(t *testing.T) {
+	c, err := Load(env(map[string]string{
+		"APP_ENV": "prod", "VISTA_ACCESS_TEAM": "team", "VISTA_ACCESS_AUD": "a",
+		"VISTA_TIDE_URL": "http://tide:4040/", "VISTA_TIDE_TOKEN": "t",
+	}))
+	if err != nil || c.TideURL != "http://tide:4040" || c.TideToken != "t" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	for _, local := range []string{"http://localhost:2598", "http://127.0.0.1:2598", "http://[::1]:2598"} {
+		if _, err := Load(env(map[string]string{"APP_ENV": "dev", "VISTA_TIDE_URL": local, "VISTA_TIDE_TOKEN": "t"})); err != nil {
+			t.Errorf("%s refused without Access: %v", local, err)
+		}
+	}
+	for name, m := range map[string]map[string]string{
+		"live tide without access": {"APP_ENV": "dev", "VISTA_TIDE_URL": "http://tide:4040", "VISTA_TIDE_TOKEN": "t"},
+		"lookalike host":           {"APP_ENV": "dev", "VISTA_TIDE_URL": "http://localhost.example.com:4040"},
+		"token, no url":            {"APP_ENV": "dev", "VISTA_TIDE_TOKEN": "t"},
+		"bad url":                  {"APP_ENV": "dev", "VISTA_TIDE_URL": "tide:4040"},
+	} {
+		if _, err := Load(env(m)); err == nil {
+			t.Errorf("%s: accepted", name)
+		} else if strings.Contains(err.Error(), "\"t\"") {
+			t.Errorf("%s: the error shows the token: %v", name, err)
+		}
+	}
+}

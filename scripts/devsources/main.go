@@ -1,4 +1,4 @@
-// Command devsources stands in for Sonar, Blackbox and Lighthouse with made-up data, for local runs.
+// Command devsources stands in for Sonar, Blackbox, Lighthouse and Tide with made-up data, for local runs.
 package main
 
 import (
@@ -34,12 +34,16 @@ var projects = []project{
 	{"vista", "operational", "v0.0.0", "checked", 12, nil},
 }
 
-// main serves the made-up answers on :2599, or the address given.
+// main serves the made-up answers on :2599 and Tide's on :2598, or the addresses given.
 func main() {
-	addr := ":2599"
+	addr, tideAddr := ":2599", ":2598"
 	if len(os.Args) > 1 {
 		addr = os.Args[1]
 	}
+	if len(os.Args) > 2 {
+		tideAddr = os.Args[2]
+	}
+	go serveTide(tideAddr)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/status", status)
 	mux.HandleFunc("GET /v1/monitor/status", status)
