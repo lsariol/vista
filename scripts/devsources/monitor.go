@@ -165,7 +165,7 @@ func monitorProjects(w http.ResponseWriter, r *http.Request) {
 func conditions(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	var collectors []map[string]any
-	for _, c := range []string{"docker", "host", "network", "databases", "storage", "cloudflare", "apps"} {
+	for _, c := range []string{"docker", "host", "network", "databases", "storage"} {
 		collectors = append(collectors, map[string]any{"name": c, "state": "available", "last_ok": now.Add(-10 * time.Second), "error": nil})
 	}
 	writeJSON(w, map[string]any{"generated_at": now, "fresh": true, "state": "warning",
@@ -277,25 +277,6 @@ func disk(w http.ResponseWriter, r *http.Request) {
 		"now": map[string]any{"measured_at": now.Add(-40 * time.Minute), "seconds": 3.2,
 			"totals":   map[string]any{"data_bytes": data, "image_bytes": images, "container_bytes": ctrs, "volume_bytes": vols, "build_cache_bytes": int64(4.6e9)},
 			"projects": ps}})
-}
-
-// apps answers Sonar's app reports.
-func apps(w http.ResponseWriter, r *http.Request) {
-	now := time.Now().UTC()
-	var days []map[string]any
-	var total int64
-	for i := 29; i >= 0; i-- {
-		n := int64(20 + (i*37)%45)
-		total += n
-		days = append(days, map[string]any{"date": now.AddDate(0, 0, -i).Format("2006-01-02"), "total": n})
-	}
-	writeJSON(w, map[string]any{"generated_at": now, "days": 30, "projects": []map[string]any{{
-		"project":   "plop",
-		"reporters": []map[string]any{{"service": "plop", "container": "plop", "read_at": now.Add(-30 * time.Second), "error": nil, "started_at": now.Add(-5 * 24 * time.Hour)}},
-		"counters":  []map[string]any{{"name": "pages_served", "total": total, "days": days}},
-		"checks":    []map[string]any{{"service": "plop", "name": "storage_writable", "ok": true, "message": "ok", "since": now.Add(-5 * 24 * time.Hour)}},
-		"changes":   []any{},
-	}}})
 }
 
 // errorCounts is Blackbox's /v1/stats/errors.

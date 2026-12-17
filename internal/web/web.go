@@ -202,13 +202,6 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			note(st)
 		},
 		func() {
-			v, have, st := s.src.Apps.Get(ctx)
-			if have {
-				in.Apps = &v
-			}
-			note(st)
-		},
-		func() {
 			v, have, st := s.src.ErrorCounts[rng].Get(ctx)
 			if have {
 				in.ErrorCounts = &v
@@ -227,30 +220,12 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			note(st)
 		},
 	)
-	in.SourceStates = orderSources(append(states, appsStatus(in.Apps)))
+	in.SourceStates = orderSources(states)
 	s.writeJSON(w, r, http.StatusOK, dashboard.BuildOverview(in))
 }
 
-// appsStatus is the applications' own reports, which Sonar collects.
-func appsStatus(apps *source.SonarApps) source.Status {
-	st := source.Status{ID: "apps", Name: "Applications", State: source.NotConnected}
-	switch {
-	case apps == nil:
-		st.Detail = "Sonar can't be read, and it collects the applications' reports."
-	case len(apps.Projects) == 0:
-		st.Detail = "No application serves a report yet."
-	default:
-		st.State = source.OK
-		st.Detail = "1 application reports through Sonar."
-		if n := len(apps.Projects); n > 1 {
-			st.Detail = fmt.Sprintf("%d applications report through Sonar.", n)
-		}
-	}
-	return st
-}
-
 // sourceOrder is the order sources are listed in.
-var sourceOrder = map[string]int{"sonar": 0, "blackbox": 1, "lighthouse": 2, "tide": 3, "apps": 4}
+var sourceOrder = map[string]int{"sonar": 0, "blackbox": 1, "lighthouse": 2, "tide": 3}
 
 // orderSources puts the sources in sourceOrder.
 func orderSources(states []source.Status) []source.Status {

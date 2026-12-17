@@ -1333,7 +1333,6 @@
         p.errors ? h('div', { class: 'card' }, kv('Error lines', h('span', { class: p.errors.error ? 'red' : '' }, fmtCount(p.errors.error))), kv('Warnings', fmtCount(p.errors.warn))) : null,
         h('div', { class: 'eyebrow section-gap' }, 'Newest error lines, 24 hours'),
         errorsHost),
-      appSection(p),
       section(`Visitors, ${range}`, visitsHost),
       h('p', { class: 'note' }, 'Read-only. Events close together are leads to investigate, not proof of cause.'),
     ]);
@@ -1417,18 +1416,6 @@
     }
     for (const d of p.databases || []) rows.push(kv(`Database ${d.name}`, `${fmtBytes(d.size_bytes)}, ${plural(d.connections, 'connection', 'connections')}`));
     return rows.length ? section('Storage', h('div', { class: 'card' }, rows)) : null;
-  }
-
-  // appSection is the counters and checks a project's app reports.
-  function appSection(p) {
-    const a = p.app;
-    if (!a) return section('Usage', h('div', { class: 'card muted' }, `Not instrumented: ${p.name} doesn't serve a report.`));
-    return section('Usage, 30 days', h('div', { class: 'card' },
-      a.counters.map((c) => kv(c.name.replace(/_/g, ' '), h('span', { class: 'kv-trend' },
-        c.days && c.days.length > 1 ? sparkArea(c.days.map((d) => d.total), COLORS.cpu) : null, fmtCount(c.total)))),
-      a.checks.map((c) => kv(c.name.replace(/_/g, ' '), badge(c.ok ? 'healthy' : 'down', c.ok ? 'OK' : c.message))),
-      a.reporters.filter((r) => r.error).map((r) => kv(`Report from ${r.container}`, h('span', { class: 't-down' }, r.error))),
-      !a.counters.length && !a.checks.length ? h('div', { class: 'muted' }, 'Its report has no counters or checks.') : null));
   }
 
   // loadUsage draws a project's resource use over the range into host.
@@ -1883,7 +1870,6 @@
     lighthouse: { gives: 'Deploy records with their steps, rollbacks, releases, and each project\'s deploy state.' },
     tide: { gives: 'Visitors, sessions, journeys, referrers, automated agents, cross-project moves and request statistics for the sites that log their requests, '
       + 'with how complete each answer is, read by the Analytics pages; and every site\'s traffic at the edge and the origin, on the Spark page.', link: '#/analytics/collection' },
-    apps: { gives: 'Counters and checks each application reports, such as games played or commands run, collected by Sonar.' },
   };
 
   // renderSources is the Sources page.

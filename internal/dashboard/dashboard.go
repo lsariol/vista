@@ -75,7 +75,6 @@ type Project struct {
 	Disk            *source.ProjectDiskUse `json:"disk"`
 	Databases       []source.DatabaseNow   `json:"databases"`
 	Traffic         []TrafficHost          `json:"traffic"` // its hosts, from Tide
-	App             *source.AppProject     `json:"app"`
 	Errors          *source.ErrorTotal     `json:"errors"`
 }
 
@@ -311,7 +310,6 @@ type Inputs struct {
 	Databases   *source.SonarDatabases
 	Disk        *source.SonarDisk
 	Traffic     *source.TideEnvelope[source.TideHosts] // every host's traffic over HostsRange(Range)
-	Apps        *source.SonarApps
 	ErrorCounts *source.ErrorCounts
 	ErrorGroups *source.ErrorGroups
 }
@@ -500,13 +498,6 @@ func addDetail(row *Project, in Inputs) {
 		for _, d := range in.Databases.Now.Databases {
 			if d.Project != nil && *d.Project == name {
 				row.Databases = append(row.Databases, d)
-			}
-		}
-	}
-	if in.Apps != nil {
-		for i := range in.Apps.Projects {
-			if in.Apps.Projects[i].Project == name {
-				row.App = &in.Apps.Projects[i]
 			}
 		}
 	}

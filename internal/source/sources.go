@@ -19,7 +19,6 @@ type Set struct {
 	Conditions     *Cached[SonarConditions]
 	Databases      *Cached[SonarDatabases]
 	Disk           *Cached[SonarDisk]
-	Apps           *Cached[SonarApps]
 	States         map[string]*Cached[SonarStates] // by range
 	BlackboxStatus *Cached[BlackboxStatus]
 	LogSources     *Cached[[]LogSource]
@@ -78,7 +77,6 @@ func NewSet(cfg config.Config, log *slog.Logger) *Set {
 	s.Conditions = NewCached("sonar", "Sonar", 10*time.Second, fetchOrNil(sonar, sonarConditions), sonarMissing, log)
 	s.Databases = NewCached("sonar", "Sonar", 30*time.Second, fetchOrNil(sonar, sonarDatabases), sonarMissing, log)
 	s.Disk = NewCached("sonar", "Sonar", 5*time.Minute, fetchOrNil(sonar, sonarDisk), sonarMissing, log)
-	s.Apps = NewCached("sonar", "Sonar", time.Minute, fetchOrNil(sonar, sonarApps), sonarMissing, log)
 
 	if cfg.BlackboxURL != "" && cfg.BlackboxToken != "" {
 		s.blackbox = newAPIClient("Blackbox", cfg.BlackboxURL, cfg.BlackboxToken, BlackboxTokenKey)
