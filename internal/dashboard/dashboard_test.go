@@ -189,7 +189,7 @@ func TestSparkStateIsSonarsConditions(t *testing.T) {
 func TestDetailAttachesToEachProject(t *testing.T) {
 	infra, app := "infrastructure", "app"
 	data := int64(42)
-	in := Inputs{Now: now, StatusState: ok("sonar"),
+	in := Inputs{Now: now, Range: "1h", StatusState: ok("sonar"),
 		Status: status(source.SonarProject{Project: "lys", State: "operational"}, source.SonarProject{Project: "vault", State: "operational"},
 			source.SonarProject{Project: "sonar", State: "operational"}),
 		Projects: &source.SonarProjects{Fresh: true, Projects: []source.MonitorProject{
@@ -197,9 +197,12 @@ func TestDetailAttachesToEachProject(t *testing.T) {
 			{Project: "sonar", Group: &app},
 			{Project: "lys", StateSince: &now, Services: []source.MonitorService{{Service: "lys", Containers: []source.ContainerState{{Name: "lys", State: "running", RestartCount: 3}}}}},
 		}},
-		Disk:        &source.SonarDisk{Now: &source.DiskUseNow{Projects: []source.ProjectDiskUse{{Project: "lys", DataBytes: &data}}}},
-		Databases:   &source.SonarDatabases{Now: &source.DatabaseServer{Databases: []source.DatabaseNow{{Name: "lys_db", Project: str("lys")}, {Name: "AdminDB"}}}},
-		Traffic:     &source.SonarTraffic{BucketSeconds: 3600, Hosts: []source.HostTraffic{{Host: "lys.mobasity.com", Project: str("lys"), Requests: 9, Points: []source.TrafficPoint{{Requests: 9}}}}},
+		Disk:      &source.SonarDisk{Now: &source.DiskUseNow{Projects: []source.ProjectDiskUse{{Project: "lys", DataBytes: &data}}}},
+		Databases: &source.SonarDatabases{Now: &source.DatabaseServer{Databases: []source.DatabaseNow{{Name: "lys_db", Project: str("lys")}, {Name: "AdminDB"}}}},
+		Traffic: &source.TideEnvelope[source.TideHosts]{Data: source.TideHosts{
+			Buckets:  []source.TideHostBucket{{Hours: 1, EdgeHours: 1}},
+			Hosts:    []source.TideHostTraffic{{Host: "lys.mobasity.com", Project: str("lys"), Edge: &source.TideHostEdge{Requests: 9}, Trend: []source.TideHostPoint{{EdgeRequests: ptr(int64(9))}}}},
+			Projects: []source.TideHostProject{{ID: "lys", Name: "Lys", Hosts: []string{"lys.mobasity.com"}}}}},
 		ErrorCounts: &source.ErrorCounts{Totals: []source.ErrorTotal{{Project: str("lys"), Errors: 4}}},
 	}
 	o := BuildOverview(in)
@@ -208,15 +211,15 @@ func TestDetailAttachesToEachProject(t *testing.T) {
 		by[p.Name] = p
 	}
 	lys := by["lys"]
-	if lys.Disk == nil || *lys.Disk.DataBytes != 42 || len(lys.Databases) != 1 || len(lys.Traffic) != 1 || lys.Traffic[0].Points != nil ||
+	if lys.Disk == nil || *lys.Disk.DataBytes != 42 || len(lys.Databases) != 1 || len(lys.Traffic) != 1 || lys.Traffic[0].EdgeTrend != nil ||
 		lys.Errors == nil || lys.Errors.Errors != 4 || lys.StateSince == nil {
 		t.Errorf("lys = %+v", lys)
 	}
 	if e := by["vault"].Errors; e == nil || e.Errors != 0 {
 		t.Errorf("a project without errors should count zero once Blackbox answers: %+v", e)
 	}
-	if o.TrafficStep != 3600 || len(o.Traffic) != 1 || len(o.Traffic[0].Points) != 1 {
-		t.Errorf("the Overview keeps each site's points and their step: %d, %+v", o.TrafficStep, o.Traffic)
+	if o.Traffic == nil || o.Traffic.Range != "24h" || len(o.Traffic.Hosts) != 1 || len(o.Traffic.Hosts[0].EdgeTrend) != 1 {
+		t.Errorf("the Overview keeps each host's trend: %+v", o.Traffic)
 	}
 	if !by["vault"].Infrastructure || by["sonar"].Infrastructure {
 		t.Errorf("Sonar's group decides: vault %v, sonar %v", by["vault"].Infrastructure, by["sonar"].Infrastructure)

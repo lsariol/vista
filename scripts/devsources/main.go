@@ -58,7 +58,6 @@ func main() {
 	mux.HandleFunc("GET /v1/monitor/usage", usage)
 	mux.HandleFunc("GET /v1/monitor/databases", databases)
 	mux.HandleFunc("GET /v1/monitor/disk", disk)
-	mux.HandleFunc("GET /v1/monitor/traffic", traffic)
 	mux.HandleFunc("GET /v1/monitor/apps", apps)
 	mux.HandleFunc("GET /v1/stats/errors", errorCounts)
 	mux.HandleFunc("GET /v1/stats/errors/groups", errorGroups)

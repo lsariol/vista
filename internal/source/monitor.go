@@ -266,31 +266,6 @@ type ProjectDiskUse struct {
 	VolumeBytes    int64  `json:"volume_bytes"`
 }
 
-// SonarTraffic is Sonar's GET /v1/monitor/traffic: requests per public site.
-type SonarTraffic struct {
-	Range         string        `json:"range"`
-	BucketSeconds int           `json:"bucket_seconds"`
-	Hosts         []HostTraffic `json:"hosts"`
-}
-
-// HostTraffic is one hostname's traffic over the range.
-type HostTraffic struct {
-	Host      string         `json:"host"`
-	Project   *string        `json:"project"`
-	Requests  int64          `json:"requests"`
-	Errors5xx int64          `json:"errors_5xx"`
-	Bytes     int64          `json:"bytes"`
-	Points    []TrafficPoint `json:"points"`
-}
-
-// TrafficPoint is one bucket with traffic.
-type TrafficPoint struct {
-	T         time.Time `json:"t"`
-	Requests  int64     `json:"requests"`
-	Errors5xx int64     `json:"errors_5xx"`
-	Bytes     int64     `json:"bytes"`
-}
-
 // SonarApps is Sonar's GET /v1/monitor/apps: the reports apps serve.
 type SonarApps struct {
 	Days     int          `json:"days"`
@@ -345,14 +320,6 @@ type AppChange struct {
 	Message string    `json:"message"`
 }
 
-// TrafficRange is the shortest traffic range covering r, since Cloudflare's data starts at 24 hours.
-func TrafficRange(r string) string {
-	if r == "1h" {
-		return "24h"
-	}
-	return r
-}
-
 // appDays is how many days of app counters Vista asks for.
 const appDays = 30
 
@@ -378,11 +345,6 @@ var (
 // sonarStates reads Sonar's state changes over range r.
 func sonarStates(r string) func(*apiClient) func(context.Context) (SonarStates, error) {
 	return sonarGet[SonarStates]("/v1/monitor/states", url.Values{"range": {r}})
-}
-
-// sonarTraffic reads Sonar's traffic per site over range r.
-func sonarTraffic(r string) func(*apiClient) func(context.Context) (SonarTraffic, error) {
-	return sonarGet[SonarTraffic]("/v1/monitor/traffic", url.Values{"range": {r}})
 }
 
 // ErrorCounts is Blackbox's GET /v1/stats/errors: warn and error lines per project per bucket.

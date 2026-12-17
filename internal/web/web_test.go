@@ -60,8 +60,6 @@ func fakeSources(t *testing.T) (*httptest.Server, *[]string) {
 			io.WriteString(w, `{"now":{"max_connections":100,"connections":7,"databases":[{"name":"lys_db","project":"lys","size_bytes":5000,"connections":3,"active":1}]}}`)
 		case "/v1/monitor/disk":
 			io.WriteString(w, `{"now":{"totals":{"image_bytes":10},"projects":[{"project":"lys","data_bytes":42,"image_bytes":7}]}}`)
-		case "/v1/monitor/traffic":
-			io.WriteString(w, `{"range":"24h","hosts":[{"host":"lys.mobasity.com","project":"lys","requests":120,"errors_5xx":2,"bytes":9000,"points":[]}]}`)
 		case "/v1/monitor/apps":
 			io.WriteString(w, `{"days":30,"projects":[]}`)
 		case "/v1/monitor/states":
@@ -364,5 +362,42 @@ func TestWriteJSONAnswers500WhenItCantEncode(t *testing.T) {
 	s.writeJSON(rec, httptest.NewRequest(http.MethodGet, "/api/v1/overview", nil), http.StatusOK, map[string]any{"bad": func() {}})
 	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "couldn't encode") {
 		t.Errorf("got %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+// TestOverviewReadsTrafficFromTide reads every host's traffic from Tide in one cached request, and never asks Sonar for it.
+func TestOverviewReadsTrafficFromTide(t *testing.T) {
+	h, st := newTideHandler(t)
+	for range 2 {
+		rec := get(h, "/api/v1/overview?range=7d")
+		var o struct {
+			Traffic *struct {
+				Range string `json:"range"`
+				Hosts []struct {
+					Host      string   `json:"host"`
+					EdgeTrend []*int64 `json:"edge_trend"`
+				} `json:"hosts"`
+			} `json:"traffic"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &o); err != nil || o.Traffic == nil || o.Traffic.Range != "7d" || len(o.Traffic.Hosts) != 6 {
+			t.Fatalf("%d %v %s", rec.Code, err, rec.Body)
+		}
+	}
+	var hosts []string
+	for _, a := range st.asked() {
+		if strings.HasPrefix(a, "/v1/hosts?") {
+			hosts = append(hosts, a)
+		}
+	}
+	if len(hosts) != 1 || !strings.Contains(hosts[0], "bucket=hour") || strings.Contains(hosts[0], "host=") {
+		t.Errorf("one bulk request, cached: %v", hosts)
+	}
+
+	hs, seen := newTestHandler(t, true)
+	get(hs, "/api/v1/overview?range=24h")
+	for _, p := range *seen {
+		if strings.HasPrefix(p, "/v1/monitor/traffic") {
+			t.Errorf("Vista asked Sonar for traffic: %s", p)
+		}
 	}
 }

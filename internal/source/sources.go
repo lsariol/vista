@@ -20,8 +20,7 @@ type Set struct {
 	Databases      *Cached[SonarDatabases]
 	Disk           *Cached[SonarDisk]
 	Apps           *Cached[SonarApps]
-	States         map[string]*Cached[SonarStates]  // by range
-	Traffic        map[string]*Cached[SonarTraffic] // by TrafficRange
+	States         map[string]*Cached[SonarStates] // by range
 	BlackboxStatus *Cached[BlackboxStatus]
 	LogSources     *Cached[[]LogSource]
 	RecentErrors   *Cached[[]LogRecord]            // the newest error lines, last 24 hours
@@ -32,7 +31,8 @@ type Set struct {
 	LighthouseProjects *Cached[[]LighthouseProject]
 	Deployments        map[string]*Cached[[]LighthouseDeployment] // by range
 
-	TideStatus *Cached[TideEnvelope[TideStatus]] // Tide's own health, for the Sources page
+	TideStatus *Cached[TideEnvelope[TideStatus]]           // Tide's own health, for the Sources page
+	Hosts      map[string]*Cached[TideEnvelope[TideHosts]] // operational traffic per host, by HostsRange
 
 	sonar      *apiClient    // nil when Sonar isn't connected
 	blackbox   *apiClient    // nil when Blackbox isn't connected
@@ -53,7 +53,7 @@ func NewSet(cfg config.Config, log *slog.Logger) *Set {
 	s := &Set{
 		SonarHost:   map[string]*Cached[SonarHost]{},
 		States:      map[string]*Cached[SonarStates]{},
-		Traffic:     map[string]*Cached[SonarTraffic]{},
+		Hosts:       map[string]*Cached[TideEnvelope[TideHosts]]{},
 		Gaps:        map[string]*Cached[[]LogGap]{},
 		ErrorCounts: map[string]*Cached[ErrorCounts]{},
 		ErrorGroups: map[string]*Cached[ErrorGroups]{},
@@ -73,10 +73,6 @@ func NewSet(cfg config.Config, log *slog.Logger) *Set {
 		}
 		s.SonarHost[r] = NewCached("sonar", "Sonar", 30*time.Second, fetch, sonarMissing, log)
 		s.States[r] = NewCached("sonar", "Sonar", 30*time.Second, fetchOrNil(sonar, sonarStates(r)), sonarMissing, log)
-		tr := TrafficRange(r)
-		if s.Traffic[tr] == nil {
-			s.Traffic[tr] = NewCached("sonar", "Sonar", 5*time.Minute, fetchOrNil(sonar, sonarTraffic(tr)), sonarMissing, log)
-		}
 	}
 	s.SonarProjects = NewCached("sonar", "Sonar", 10*time.Second, fetchOrNil(sonar, sonarProjects), sonarMissing, log)
 	s.Conditions = NewCached("sonar", "Sonar", 10*time.Second, fetchOrNil(sonar, sonarConditions), sonarMissing, log)
@@ -129,6 +125,17 @@ func NewSet(cfg config.Config, log *slog.Logger) *Set {
 		}
 	}
 	s.TideStatus = NewCached("tide", "Tide", 15*time.Second, tideStatus, tideMissing, log)
+	for _, r := range Ranges {
+		hr := HostsRange(r)
+		if s.Hosts[hr] != nil {
+			continue
+		}
+		var hosts func(context.Context) (TideEnvelope[TideHosts], error)
+		if s.tide != nil {
+			hosts = tideHosts(s, hr)
+		}
+		s.Hosts[hr] = NewCached("tide", "Tide", 5*time.Minute, hosts, tideMissing, log)
+	}
 	return s
 }
 

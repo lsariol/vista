@@ -49,7 +49,7 @@ var tidePaths = map[string]string{
 	"/v1/sessions/c027a892971bf869a36b3316ce5c3516": "session", "/v1/events": "events-page-1", "/v1/referrals": "referrals",
 	"/v1/transitions": "transitions", "/v1/security": "security", "/v1/sources": "sources", "/v1/storage": "storage",
 	"/v1/status": "status", "/healthz": "healthz", "/readyz": "readyz-not-ready",
-	"/v1/agents": "agents", "/v1/agents/gptbot": "agent", "/v1/catalog": "catalog",
+	"/v1/agents": "agents", "/v1/agents/gptbot": "agent", "/v1/catalog": "catalog", "/v1/hosts": "hosts",
 }
 
 func newTideHandler(t *testing.T) (http.Handler, *tideStandIn) {

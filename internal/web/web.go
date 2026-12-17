@@ -195,7 +195,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			note(st)
 		},
 		func() {
-			v, have, st := s.src.Traffic[source.TrafficRange(rng)].Get(ctx)
+			v, have, st := s.src.Hosts[source.HostsRange(rng)].Get(ctx)
 			if have {
 				in.Traffic = &v
 			}
