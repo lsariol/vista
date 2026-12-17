@@ -118,13 +118,13 @@ func TestHealthAndPage(t *testing.T) {
 		t.Errorf("healthz: %d %s", rec.Code, rec.Body)
 	}
 	rec = get(h, "/")
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "app.js") {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "app.js") || !strings.Contains(rec.Body.String(), "analytics.js") {
 		t.Errorf("index: %d", rec.Code)
 	}
 	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "unsafe") {
 		t.Errorf("CSP = %q", csp)
 	}
-	for _, f := range []string{"/app.js", "/app.css", "/favicon.svg"} {
+	for _, f := range []string{"/app.js", "/analytics.js", "/app.css", "/favicon.svg"} {
 		if rec := get(h, f); rec.Code != 200 {
 			t.Errorf("%s: %d", f, rec.Code)
 		}

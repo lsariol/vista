@@ -1,0 +1,1107 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log"
+	"math/rand"
+	"net/http"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// The Tide stand-in: made-up visitors, sessions and events in the shape of Tide's API, schema version 1.
+// DEVSOURCES_TIDE picks how it behaves: ok (the default), partial (a gap and a failing source),
+// cloudflare (Cloudflare's sources on), down (every /v1 answer is 503) or hold (503 on_hold).
+
+type tProject struct {
+	id, name string
+	aliases  []string
+	hosts    []string
+	paths    []string
+}
+
+var tProjects = []tProject{
+	{"mobasity-web", "Mobasity", []string{"mobasity"}, []string{"www.mobasity.test"}, []string{"/", "/projects", "/about", "/status", "/privacy"}},
+	{"lucassariol-web", "Personal site", []string{"personal"}, []string{"lucassariol.test"}, []string{"/", "/writing", "/writing/one-server", "/now"}},
+	{"lys-web", "Lys", nil, []string{"lys.test"}, []string{"/", "/commands", "/invite"}},
+	{"rill-web", "Rill", nil, []string{"rill.test"}, []string{"/", "/download", "/changelog"}},
+}
+
+type tVisitor struct {
+	id, label, ip               string
+	browser, os, country, class string
+	first, last                 time.Time
+}
+
+type tEvent struct {
+	id                                string
+	t                                 time.Time
+	kind, project, host, method, path string
+	status                            int
+	pageView, static, background      bool
+	ctype, referrer, evidence         string
+	visitor                           int // -1: no visitor
+	session                           string
+	bbID                              int64
+	durMS                             int64
+	event, action                     string
+	attrs                             map[string]any
+}
+
+type tSession struct {
+	id         string
+	visitor    int
+	start, end time.Time
+	events     []int // indexes into tData.events
+	referrer   string
+	returning  bool
+}
+
+var tData struct {
+	start    time.Time // Tide's first observation
+	visitors []tVisitor
+	events   []tEvent
+	sessions []tSession
+}
+
+const tWindowSeconds = 7776000
+
+// tideMode is how the stand-in behaves.
+func tideMode() string {
+	if m := os.Getenv("DEVSOURCES_TIDE"); m != "" {
+		return m
+	}
+	return "ok"
+}
+
+func hexID(parts ...any) string {
+	sum := sha256.Sum256([]byte(fmt.Sprint(parts...)))
+	return hex.EncodeToString(sum[:16])
+}
+
+func labelOf(id string) string { return "Visitor #" + strings.ToUpper(id[:4]) + "…" }
+
+// buildTide makes 45 days of journeys across the projects, the same every run.
+func buildTide(now time.Time) {
+	rng := rand.New(rand.NewSource(7))
+	tData.start = now.Add(-45 * 24 * time.Hour).Truncate(time.Hour)
+	browsers := []string{"firefox", "chrome", "safari", "edge"}
+	systems := []string{"linux", "windows", "macos", "android", "ios"}
+	countries := []string{"NL", "DE", "US", "FR", "", "GB"}
+	for i := 0; i < 60; i++ {
+		id := hexID("visitor", i)
+		ip := fmt.Sprintf("198.51.100.%d", 10+i)
+		if i%3 == 0 {
+			ip = fmt.Sprintf("203.0.113.%d", 10+i)
+		}
+		if i%7 == 0 {
+			ip = fmt.Sprintf("2001:db8::%x", 100+i)
+		}
+		tData.visitors = append(tData.visitors, tVisitor{id: id, label: labelOf(id), ip: ip,
+			browser: browsers[rng.Intn(len(browsers))], os: systems[rng.Intn(len(systems))], country: countries[rng.Intn(len(countries))], class: "browser"})
+	}
+	bb := int64(1000)
+	referrers := []string{"https://search.example.net/results", "https://news.example.org/item", "https://chat.example.com/channel", "", "", ""}
+	for vi := range tData.visitors {
+		v := &tData.visitors[vi]
+		visits := 1 + rng.Intn(4)
+		for k := 0; k < visits; k++ {
+			start := now.Add(-time.Duration(rng.Int63n(int64(44 * 24 * time.Hour)))).Truncate(time.Second)
+			if vi < 6 && k == 0 {
+				start = now.Add(-time.Duration(5+vi*9) * time.Minute) // a few live journeys
+			}
+			p := tProjects[rng.Intn(len(tProjects))]
+			sess := tSession{visitor: vi, start: start, referrer: referrers[rng.Intn(len(referrers))]}
+			t := start
+			page := p.paths[0]
+			if rng.Intn(3) == 0 {
+				page = p.paths[rng.Intn(len(p.paths))]
+			}
+			steps := 1 + rng.Intn(6)
+			var first string
+			prevHost, prevPath := "", ""
+			for s := 0; s < steps; s++ {
+				ref, ev := "", "none"
+				if s == 0 && sess.referrer != "" {
+					ref, ev = sess.referrer, "observed_referrer"
+				} else if s > 0 {
+					if rng.Intn(2) == 0 {
+						ref, ev = "https://"+prevHost+prevPath, "observed_referrer"
+					} else {
+						ev = "inferred_chronology"
+					}
+				}
+				status := 200
+				if rng.Intn(25) == 0 {
+					status = 404
+				}
+				if rng.Intn(60) == 0 {
+					status = 500
+				}
+				e := tEvent{t: t, kind: "http", project: p.id, host: p.hosts[0], method: "GET", path: page, status: status, pageView: status < 400,
+					ctype: "text/html", referrer: ref, evidence: ev, visitor: vi, bbID: bb, durMS: int64(3 + rng.Intn(80)), event: "http", action: "request"}
+				bb++
+				tData.events = append(tData.events, e)
+				if first == "" {
+					first = fmt.Sprint(len(tData.events) - 1)
+				}
+				sess.events = append(sess.events, len(tData.events)-1)
+				// Assets and a heartbeat that repeat, as a real page's would.
+				for a := 0; a < 1+rng.Intn(3); a++ {
+					tData.events = append(tData.events, tEvent{t: t.Add(time.Duration(a+1) * time.Second), kind: "http", project: p.id, host: p.hosts[0], method: "GET",
+						path: "/static/site.css", status: 200, static: true, ctype: "text/css", visitor: vi, bbID: bb, durMS: 2, event: "http", action: "request"})
+					bb++
+					sess.events = append(sess.events, len(tData.events)-1)
+				}
+				if rng.Intn(4) == 0 {
+					for hb := 0; hb < 3; hb++ {
+						tData.events = append(tData.events, tEvent{t: t.Add(time.Duration(20+hb*20) * time.Second), kind: "http", project: p.id, host: p.hosts[0], method: "GET",
+							path: "/api/heartbeat", status: 200, background: true, ctype: "application/json", visitor: vi, bbID: bb, durMS: 1, event: "http", action: "request"})
+						bb++
+						sess.events = append(sess.events, len(tData.events)-1)
+					}
+				}
+				if rng.Intn(8) == 0 {
+					tData.events = append(tData.events, tEvent{t: t.Add(30 * time.Second), kind: "custom", project: p.id, visitor: vi, bbID: bb,
+						event: "signup", action: "completed", attrs: map[string]any{"plan": "free"}})
+					bb++
+					sess.events = append(sess.events, len(tData.events)-1)
+				}
+				prevHost, prevPath = p.hosts[0], page
+				t = t.Add(time.Duration(30+rng.Intn(240)) * time.Second)
+				// Move to another project now and then: what the cross-project views show.
+				if rng.Intn(3) == 0 {
+					p = tProjects[rng.Intn(len(tProjects))]
+					page = p.paths[0]
+				} else {
+					page = p.paths[rng.Intn(len(p.paths))]
+				}
+			}
+			sess.end = tData.events[sess.events[len(sess.events)-1]].t
+			sess.id = hexID("session", v.id, first)
+			for _, ei := range sess.events {
+				tData.events[ei].session = sess.id
+			}
+			tData.sessions = append(tData.sessions, sess)
+		}
+	}
+	// Requests no visitor can be given: a hand-written line without a trusted address.
+	for i := 0; i < 40; i++ {
+		tData.events = append(tData.events, tEvent{t: now.Add(-time.Duration(rng.Int63n(int64(40 * 24 * time.Hour)))), kind: "http", project: "rill-web", host: "rill.test",
+			method: "GET", path: "/download", status: 200, pageView: true, ctype: "text/html", visitor: -1, bbID: bb, durMS: 9, event: "http", action: "request"})
+		bb++
+	}
+	sort.SliceStable(tData.events, func(i, j int) bool { return tData.events[i].t.Before(tData.events[j].t) })
+	// Re-link sessions after sorting, and mark returning ones.
+	idx := map[string][]int{}
+	for i, e := range tData.events {
+		e.id = hexID("event", e.bbID)
+		tData.events[i].id = e.id
+		if e.session != "" {
+			idx[e.session] = append(idx[e.session], i)
+		}
+	}
+	sort.Slice(tData.sessions, func(i, j int) bool { return tData.sessions[i].start.After(tData.sessions[j].start) })
+	seen := map[int]time.Time{}
+	for i := len(tData.sessions) - 1; i >= 0; i-- {
+		s := &tData.sessions[i]
+		s.events = idx[s.id]
+		if _, ok := seen[s.visitor]; ok {
+			s.returning = true
+		}
+		seen[s.visitor] = s.start
+		v := &tData.visitors[s.visitor]
+		if v.first.IsZero() || s.start.Before(v.first) {
+			v.first = s.start
+		}
+		if s.end.After(v.last) {
+			v.last = s.end
+		}
+	}
+}
+
+// serveTide answers like Tide on addr.
+func serveTide(addr string) {
+	buildTide(time.Now().UTC())
+	log.Printf("devsources: Tide stand-in listening on %s (DEVSOURCES_TIDE=%s)", addr, tideMode())
+	log.Fatal(http.ListenAndServe(addr, tideMux()))
+}
+
+// tideMux is the stand-in's routes, over the data buildTide made.
+func tideMux() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"status": "ok", "version": "v0.0.0-dev"})
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		switch tideMode() {
+		case "down":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(503)
+			fmt.Fprint(w, `{"status":"not_ready","reason":"the database isn't reachable or its schema is behind"}`)
+		case "hold":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(503)
+			fmt.Fprint(w, `{"status":"not_ready","reason":"on_hold"}`)
+		default:
+			writeJSON(w, map[string]any{"status": "ready"})
+		}
+	})
+	for path, fn := range map[string]func(*http.Request, tFilter) (any, error){
+		"/v1/overview": tOverview, "/v1/traffic": tTraffic, "/v1/projects": tProjectList, "/v1/projects/{id}": tProjectDetail,
+		"/v1/visitors": tVisitorList, "/v1/visitors/{id}": tVisitorDetail, "/v1/sessions": tSessionList, "/v1/sessions/{id}": tSessionDetail,
+		"/v1/events": tEventList, "/v1/referrals": tReferrals, "/v1/transitions": tTransitions, "/v1/security": tSecurity,
+		"/v1/status": tStatus, "/v1/sources": tSources, "/v1/storage": tStorage,
+	} {
+		mux.HandleFunc("GET "+path, tWrap(path, fn))
+	}
+	return mux
+}
+
+type tFilter struct {
+	from, to         time.Time
+	project, visitor string
+	session, kind    string
+	host             string
+	order, bucket    string
+	limit, offset    int
+	ranged           bool
+}
+
+type tErr struct {
+	status        int
+	code, message string
+}
+
+func (e *tErr) Error() string { return e.message }
+
+// tWrap checks the token and range, and writes Tide's envelope.
+func tWrap(path string, fn func(*http.Request, tFilter) (any, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		fail := func(e *tErr) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(e.status)
+			writeJSONBody(w, map[string]any{"error": map[string]string{"code": e.code, "message": e.message}})
+		}
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			fail(&tErr{401, "unauthorized", "send Authorization: Bearer <token> with this consumer's token"})
+			return
+		}
+		switch tideMode() {
+		case "down":
+			w.Header().Set("Retry-After", "5")
+			fail(&tErr{503, "unavailable", "the database couldn't answer; try again shortly"})
+			return
+		case "hold":
+			w.Header().Set("Retry-After", "60")
+			fail(&tErr{503, "on_hold", "Tide is on hold for maintenance: it serves no data until hold is off in its settings"})
+			return
+		}
+		q := r.URL.Query()
+		now := time.Now().UTC()
+		f := tFilter{to: now, limit: 100, order: "desc", project: q.Get("project"), visitor: q.Get("visitor"), session: q.Get("session"),
+			kind: q.Get("kind"), host: q.Get("host"), bucket: q.Get("bucket")}
+		days := 7
+		if path == "/v1/events" {
+			days = 1
+		}
+		f.from = now.Add(-time.Duration(days) * 24 * time.Hour)
+		if v := q.Get("to"); v != "" {
+			t, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				fail(&tErr{400, "invalid_range", "to must be an RFC 3339 time"})
+				return
+			}
+			f.to = t
+		}
+		if v := q.Get("from"); v != "" {
+			t, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				fail(&tErr{400, "invalid_range", "from must be an RFC 3339 time"})
+				return
+			}
+			f.from = t
+		}
+		if o := q.Get("order"); o != "" {
+			f.order = o
+		}
+		if l, err := strconv.Atoi(q.Get("limit")); err == nil {
+			f.limit = l
+		}
+		if c := q.Get("cursor"); c != "" {
+			raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(c, "c1."))
+			n, err2 := strconv.Atoi(string(raw))
+			if err != nil || err2 != nil {
+				fail(&tErr{400, "invalid_cursor", "cursor isn't one this API gave out for this list; start again without it"})
+				return
+			}
+			f.offset = n
+		}
+		if f.project != "" {
+			p := resolveProject(f.project)
+			if p == nil {
+				fail(&tErr{404, "not_found", "no project has that ID or alias"})
+				return
+			}
+			f.project = p.id
+		}
+		if f.bucket == "" {
+			f.bucket = "hour"
+			if f.to.Sub(f.from) > 3*24*time.Hour {
+				f.bucket = "day"
+			}
+		}
+		f.ranged = !strings.Contains(path, "{id}") && path != "/v1/status" && path != "/v1/sources" && path != "/v1/storage"
+		data, err := fn(r, f)
+		if err != nil {
+			if te, ok := err.(*tErr); ok {
+				fail(te)
+				return
+			}
+			fail(&tErr{503, "unavailable", err.Error()})
+			return
+		}
+		var rng any
+		covFrom, covTo := f.from, f.to
+		if f.ranged {
+			m := map[string]any{"from": f.from, "to": f.to}
+			if path == "/v1/overview" || path == "/v1/traffic" || path == "/v1/projects/{id}" {
+				m["bucket"] = f.bucket
+			}
+			rng = m
+		} else {
+			covFrom = now.Add(-time.Hour)
+		}
+		writeJSON(w, map[string]any{"schema_version": 1, "data": data, "range": rng, "coverage": tCoverage(covFrom, covTo, path == "/v1/security"), "generated_at": now})
+	}
+}
+
+func writeJSONBody(w http.ResponseWriter, v any) {
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("devsources: answer not written: %v", err)
+	}
+}
+
+func resolveProject(v string) *tProject {
+	for i, p := range tProjects {
+		if p.id == v {
+			return &tProjects[i]
+		}
+		for _, a := range p.aliases {
+			if a == v {
+				return &tProjects[i]
+			}
+		}
+	}
+	return nil
+}
+
+// tSourcesCoverage is each source partition as the mode has it.
+func tSourcesCoverage() []map[string]any {
+	now := time.Now().UTC()
+	ok := now.Add(-20 * time.Second)
+	bbState, bbNote := "ok", "origin requests and events the services log, within Blackbox's retention"
+	if tideMode() == "partial" {
+		bbState = "degraded"
+	}
+	out := []map[string]any{{"source": "blackbox", "partition": "feed", "capability": "full_within_scope", "state": bbState,
+		"last_success_at": ok, "newest_event_at": now.Add(-time.Minute), "note": bbNote}}
+	if tideMode() == "cloudflare" {
+		out = append(out,
+			map[string]any{"source": "cloudflare_access", "partition": "account", "capability": "observed", "state": "ok", "last_success_at": ok, "newest_event_at": now.Add(-time.Hour),
+				"note": "Access sign-in decisions; Cloudflare doesn't state this log's retention"},
+			map[string]any{"source": "cloudflare_security", "partition": "zone-test", "capability": "sampled", "state": "ok", "last_success_at": ok, "newest_event_at": now.Add(-2 * time.Hour),
+				"note": "sampled security actions: each stands for sample_interval events"})
+	} else {
+		out = append(out,
+			map[string]any{"source": "cloudflare_access", "partition": "account", "capability": "disabled", "state": "disabled", "last_success_at": nil, "newest_event_at": nil,
+				"note": "Cloudflare Access logs are off in the settings"},
+			map[string]any{"source": "cloudflare_security", "partition": "zones", "capability": "disabled", "state": "disabled", "last_success_at": nil, "newest_event_at": nil,
+				"note": "Cloudflare security events are off in the settings"})
+	}
+	return append(out, map[string]any{"source": "cloudflare_logpush", "partition": "http_requests", "capability": "disabled", "state": "disabled",
+		"last_success_at": nil, "newest_event_at": nil, "note": "HTTP Logpush is off: no receiver until a destination and a spending cap are approved"})
+}
+
+// tCoverage is an answer's coverage over [from, to).
+func tCoverage(from, to time.Time, security bool) map[string]any {
+	sources := tSourcesCoverage()
+	gaps := []map[string]any{}
+	notes := []string{}
+	state := "complete_within_observed_scope"
+	if security {
+		sources = sources[1:3]
+		state = "disabled"
+		if tideMode() == "cloudflare" {
+			state = "sampled"
+		}
+	}
+	if from.Before(tData.start) {
+		notes = append(notes, fmt.Sprintf("the range starts before Tide's first observation, %s: earlier time is unknown, not zero", tData.start.Format(time.RFC3339)))
+		if state == "complete_within_observed_scope" {
+			state = "partial"
+		}
+	}
+	if tideMode() == "partial" {
+		gs := time.Now().UTC().Add(-26 * time.Hour).Truncate(time.Hour)
+		if gs.After(from) && gs.Before(to) {
+			gaps = append(gaps, map[string]any{"source": "blackbox", "kind": "dropped", "container": "mobasity-web", "from": gs, "to": gs.Add(40 * time.Minute),
+				"detail": "Docker's log buffer was full; lines in this stretch may be missing"})
+		}
+		state = "partial"
+	}
+	return map[string]any{"state": state, "sources": sources, "gaps": gaps, "notes": notes}
+}
+
+// in reports whether an event falls in the filter's range and filters.
+func (f tFilter) in(e tEvent) bool {
+	if e.t.Before(f.from) || !e.t.Before(f.to) {
+		return false
+	}
+	return (f.project == "" || e.project == f.project) && (f.host == "" || e.host == f.host) &&
+		(f.visitor == "" || (e.visitor >= 0 && tData.visitors[e.visitor].id == f.visitor)) && (f.session == "" || e.session == f.session) &&
+		(f.kind == "" || e.kind == f.kind)
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+type tCounts struct{ requests, pageViews, e4, e5 int64 }
+
+// tCount counts events in a filter.
+func tCount(f tFilter) (c tCounts, visitors map[int]bool, sessions int64) {
+	visitors = map[int]bool{}
+	for _, e := range tData.events {
+		if e.kind != "http" || !f.in(e) {
+			continue
+		}
+		c.requests++
+		if e.pageView {
+			c.pageViews++
+		}
+		if e.status >= 500 {
+			c.e5++
+		} else if e.status >= 400 {
+			c.e4++
+		}
+		if e.visitor >= 0 {
+			visitors[e.visitor] = true
+		}
+	}
+	for _, s := range tData.sessions {
+		if !s.start.Before(f.from) && s.start.Before(f.to) && (f.project == "" || tData.events[s.events[0]].project == f.project) {
+			sessions++
+		}
+	}
+	return
+}
+
+func change(cur int64, prev *int64) map[string]any {
+	m := map[string]any{"current": cur, "previous": nil, "change_ratio": nil}
+	if prev != nil {
+		m["previous"] = *prev
+		if *prev != 0 {
+			m["change_ratio"] = float64(cur-*prev) / float64(*prev)
+		}
+	}
+	return m
+}
+
+func bucketStep(b string) time.Duration {
+	switch b {
+	case "hour":
+		return time.Hour
+	case "month":
+		return 30 * 24 * time.Hour
+	}
+	return 24 * time.Hour
+}
+
+// tBuckets is the trend over the range, null before the first observation.
+func tBuckets(f tFilter) []map[string]any {
+	step := bucketStep(f.bucket)
+	start := f.from.Truncate(step)
+	out := []map[string]any{}
+	for t := start; t.Before(f.to) && len(out) < 800; t = t.Add(step) {
+		end := t.Add(step)
+		if end.Before(tData.start) || t.Equal(end) {
+			out = append(out, map[string]any{"start": t, "requests": nil, "page_views": nil, "visitors": nil, "sessions_started": nil, "responses_4xx": nil, "responses_5xx": nil})
+			continue
+		}
+		g := f
+		g.from, g.to = t, end
+		c, v, s := tCount(g)
+		out = append(out, map[string]any{"start": t, "requests": c.requests, "page_views": c.pageViews, "visitors": len(v), "sessions_started": s, "responses_4xx": c.e4, "responses_5xx": c.e5})
+	}
+	return out
+}
+
+func tProjectStats(p tProject, f tFilter) map[string]any {
+	g := f
+	g.project = p.id
+	c, v, s := tCount(g)
+	return map[string]any{"id": p.id, "name": p.name, "requests": c.requests, "page_views": c.pageViews, "visitors": len(v), "sessions_started": s, "responses_5xx": c.e5}
+}
+
+func tOverview(r *http.Request, f tFilter) (any, error) {
+	c, v, s := tCount(f)
+	var prevReq, prevPV, prevS *int64
+	if p := (tFilter{from: f.from.Add(-f.to.Sub(f.from)), to: f.from, project: f.project}); !p.from.Before(tData.start) {
+		pc, _, ps := tCount(p)
+		prevReq, prevPV, prevS = ptr(pc.requests), ptr(pc.pageViews), ptr(ps)
+	}
+	var top []map[string]any
+	for _, p := range tProjects {
+		if f.project == "" || f.project == p.id {
+			top = append(top, tProjectStats(p, f))
+		}
+	}
+	sort.Slice(top, func(i, j int) bool { return top[i]["requests"].(int64) > top[j]["requests"].(int64) })
+	refs := map[string]int64{}
+	unassoc := int64(0)
+	for _, e := range tData.events {
+		if !f.in(e) || e.kind != "http" {
+			continue
+		}
+		if e.visitor < 0 {
+			unassoc++
+		}
+		if e.referrer != "" && e.evidence == "observed_referrer" {
+			if h := hostOf(e.referrer); !isOwnHost(h) {
+				refs[h]++
+			}
+		}
+	}
+	auth, sec := int64(0), int64(0)
+	if tideMode() == "cloudflare" {
+		auth, sec = 3, 2
+	}
+	win := f.to.Unix() / tWindowSeconds
+	return map[string]any{
+		"requests": change(c.requests, prevReq), "page_views": change(c.pageViews, prevPV), "sessions_started": change(s, prevS),
+		"visitors": map[string]any{"value": len(v), "unit": "visitors", "windows": []map[string]any{{"window": win,
+			"window_start": time.Unix(win*tWindowSeconds, 0).UTC(), "window_end": time.Unix((win+1)*tWindowSeconds, 0).UTC(), "visitors": len(v)}}},
+		"requests_without_visitor": unassoc, "requests_excluded": 0, "responses_5xx": c.e5, "responses_4xx": c.e4,
+		"auth_decisions": auth, "security_events_sampled": sec, "top_projects": top, "top_referrers": named(refs), "trend": tBuckets(f),
+	}, nil
+}
+
+func hostOf(u string) string {
+	u = strings.TrimPrefix(strings.TrimPrefix(u, "https://"), "http://")
+	h, _, _ := strings.Cut(u, "/")
+	return h
+}
+
+func isOwnHost(h string) bool {
+	for _, p := range tProjects {
+		for _, x := range p.hosts {
+			if x == h {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func named(m map[string]int64) []map[string]any {
+	out := []map[string]any{}
+	for k, v := range m {
+		out = append(out, map[string]any{"name": k, "count": v})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i]["count"].(int64) != out[j]["count"].(int64) {
+			return out[i]["count"].(int64) > out[j]["count"].(int64)
+		}
+		return out[i]["name"].(string) < out[j]["name"].(string)
+	})
+	return out
+}
+
+func tTraffic(r *http.Request, f tFilter) (any, error) {
+	methods, statuses, browsers, systems, countries, classes := map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
+	routes := map[string]map[string]any{}
+	var bytes, samples, durSum int64
+	var durs []int64
+	for _, e := range tData.events {
+		if e.kind != "http" || !f.in(e) {
+			continue
+		}
+		methods[e.method]++
+		statuses[fmt.Sprintf("%dxx", e.status/100)]++
+		if e.visitor >= 0 {
+			v := tData.visitors[e.visitor]
+			browsers[v.browser]++
+			systems[v.os]++
+			countries[orUnknown(v.country)]++
+			classes[v.class]++
+		} else {
+			browsers["unknown"]++
+			systems["unknown"]++
+			countries["unknown"]++
+			classes["unknown"]++
+		}
+		key := e.host + e.path
+		if routes[key] == nil {
+			routes[key] = map[string]any{"project": e.project, "host": e.host, "path": e.path, "requests": int64(0), "page_views": int64(0)}
+		}
+		routes[key]["requests"] = routes[key]["requests"].(int64) + 1
+		if e.pageView {
+			routes[key]["page_views"] = routes[key]["page_views"].(int64) + 1
+		}
+		bytes += 2048
+		samples++
+		durSum += e.durMS
+		durs = append(durs, e.durMS)
+	}
+	sort.Slice(durs, func(i, j int) bool { return durs[i] < durs[j] })
+	pct := func(p int) any {
+		if len(durs) == 0 {
+			return nil
+		}
+		return float64(durs[min(len(durs)-1, len(durs)*p/100)])
+	}
+	var rl []map[string]any
+	for _, v := range routes {
+		rl = append(rl, v)
+	}
+	sort.Slice(rl, func(i, j int) bool { return rl[i]["requests"].(int64) > rl[j]["requests"].(int64) })
+	if len(rl) > 20 {
+		rl = rl[:20]
+	}
+	var origin any
+	if samples > 0 {
+		origin = bytes
+	}
+	return map[string]any{
+		"buckets": tBuckets(f), "methods": named(methods), "status_classes": named(statuses),
+		"by_source":         map[string]any{"origin_only": samples, "edge_only": 0, "edge_and_origin": 0, "ambiguous_unmerged": 0, "legacy_lines": 0},
+		"origin_latency_ms": map[string]any{"samples": samples, "p50": pct(50), "p95": pct(95), "p99": pct(99)},
+		"response_bytes":    map[string]any{"origin_observed": origin, "origin_samples": samples, "edge_observed": nil, "edge_samples": 0},
+		"audience":          map[string]any{"client_classes": named(classes), "browsers": named(browsers), "operating_systems": named(systems), "countries": named(countries)},
+		"top_routes":        orEmpty(rl),
+	}, nil
+}
+
+func orUnknown(s string) string {
+	if s == "" {
+		return "unknown"
+	}
+	return s
+}
+
+func orEmpty(v []map[string]any) []map[string]any {
+	if v == nil {
+		return []map[string]any{}
+	}
+	return v
+}
+
+func projectJSON(p tProject) map[string]any {
+	return map[string]any{"id": p.id, "name": p.name, "origin": "config", "aliases": orStrings(p.aliases), "hosts": p.hosts,
+		"services": []string{"site"}, "created_at": tData.start}
+}
+
+func orStrings(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
+}
+
+func tProjectList(r *http.Request, f tFilter) (any, error) {
+	out := []map[string]any{}
+	for _, p := range tProjects {
+		out = append(out, map[string]any{"project": projectJSON(p), "stats": tProjectStats(p, f)})
+	}
+	return out, nil
+}
+
+func tProjectDetail(r *http.Request, f tFilter) (any, error) {
+	p := resolveProject(r.PathValue("id"))
+	if p == nil {
+		return nil, &tErr{404, "not_found", "nothing has that ID"}
+	}
+	f.project = p.id
+	f.ranged = true
+	tr, _ := tTraffic(r, f)
+	events := map[string]int64{}
+	for _, e := range tData.events {
+		if e.kind == "custom" && f.in(e) {
+			events[e.event]++
+		}
+	}
+	return map[string]any{"project": projectJSON(*p), "stats": tProjectStats(*p, f), "traffic": tr, "custom_events": named(events)}, nil
+}
+
+func visitorJSON(vi int, f *tFilter) map[string]any {
+	v := tData.visitors[vi]
+	var events, pv, sessions int64
+	projects := map[string]bool{}
+	for _, e := range tData.events {
+		if e.visitor == vi && (f == nil || (!e.t.Before(f.from) && e.t.Before(f.to))) {
+			events++
+			if e.pageView {
+				pv++
+			}
+			projects[e.project] = true
+		}
+	}
+	for _, s := range tData.sessions {
+		if s.visitor == vi {
+			sessions++
+		}
+	}
+	var pl []string
+	for p := range projects {
+		pl = append(pl, p)
+	}
+	sort.Strings(pl)
+	win := v.last.Unix() / tWindowSeconds
+	return map[string]any{"id": v.id, "label": v.label, "window": win, "window_end": time.Unix((win+1)*tWindowSeconds, 0).UTC(),
+		"first_seen": v.first, "last_seen": v.last, "events": events, "page_views": pv, "sessions": sessions, "projects": orStrings(pl),
+		"client": map[string]any{"class": v.class, "browser": v.browser, "os": v.os, "country": nullable(v.country)}}
+}
+
+// page cuts a list for limit and offset, with Tide's cursor shape.
+func page[T any](all []T, f tFilter) map[string]any {
+	end := min(len(all), f.offset+f.limit)
+	items := all[min(f.offset, len(all)):end]
+	var next any
+	if end < len(all) {
+		next = "c1." + base64.RawURLEncoding.EncodeToString([]byte(strconv.Itoa(end)))
+	}
+	if items == nil {
+		items = []T{}
+	}
+	return map[string]any{"items": items, "next_cursor": next}
+}
+
+func tVisitorList(r *http.Request, f tFilter) (any, error) {
+	active := map[int]time.Time{}
+	for _, e := range tData.events {
+		if e.visitor >= 0 && f.in(e) && e.t.After(active[e.visitor]) {
+			active[e.visitor] = e.t
+		}
+	}
+	var ids []int
+	for vi := range active {
+		ids = append(ids, vi)
+	}
+	sort.Slice(ids, func(i, j int) bool { return active[ids[i]].After(active[ids[j]]) })
+	var out []map[string]any
+	for _, vi := range ids {
+		out = append(out, visitorJSON(vi, &f))
+	}
+	return page(out, f), nil
+}
+
+func sessionJSON(s tSession) map[string]any {
+	v := tData.visitors[s.visitor]
+	var events, pv int64
+	projects := map[string]bool{}
+	var entry, exit *tEvent
+	for _, i := range s.events {
+		e := tData.events[i]
+		events++
+		if e.pageView {
+			pv++
+			if entry == nil {
+				entry = &tData.events[i]
+			}
+			exit = &tData.events[i]
+		}
+		if e.project != "" {
+			projects[e.project] = true
+		}
+	}
+	if entry == nil {
+		entry, exit = &tData.events[s.events[0]], &tData.events[s.events[len(s.events)-1]]
+	}
+	var pl []string
+	for p := range projects {
+		pl = append(pl, p)
+	}
+	sort.Strings(pl)
+	pg := func(e *tEvent) map[string]any {
+		return map[string]any{"project": nullable(e.project), "host": nullable(e.host), "path": nullable(e.path)}
+	}
+	return map[string]any{"id": s.id, "visitor_id": v.id, "visitor_label": v.label, "started_at": s.start, "ended_at": s.end,
+		"observed_duration_s": int64(s.end.Sub(s.start).Seconds()), "events": events, "page_views": pv, "returning": s.returning,
+		"entry": pg(entry), "exit": pg(exit), "referrer": nullable(s.referrer), "projects": pl}
+}
+
+func tVisitorDetail(r *http.Request, f tFilter) (any, error) {
+	id := r.PathValue("id")
+	for vi, v := range tData.visitors {
+		if v.id != id {
+			continue
+		}
+		out := visitorJSON(vi, nil)
+		out["addresses"] = []map[string]any{{"ip": v.ip, "first_seen": v.first, "last_seen": v.last}}
+		var recent []map[string]any
+		for _, s := range tData.sessions {
+			if s.visitor == vi && len(recent) < 20 {
+				recent = append(recent, sessionJSON(s))
+			}
+		}
+		out["recent_sessions"] = orEmpty(recent)
+		out["note"] = "A visitor is one client address within one 90-day window: not a verified person. Shared addresses, VPNs and NAT join people; changing addresses split them."
+		return out, nil
+	}
+	return nil, &tErr{404, "not_found", "nothing has that ID"}
+}
+
+func tSessionList(r *http.Request, f tFilter) (any, error) {
+	var out []map[string]any
+	for _, s := range tData.sessions {
+		if s.start.Before(f.from) || !s.start.Before(f.to) {
+			continue
+		}
+		if f.visitor != "" && tData.visitors[s.visitor].id != f.visitor {
+			continue
+		}
+		if f.project != "" {
+			found := false
+			for _, i := range s.events {
+				found = found || tData.events[i].project == f.project
+			}
+			if !found {
+				continue
+			}
+		}
+		out = append(out, sessionJSON(s))
+	}
+	return page(out, f), nil
+}
+
+func eventJSON(e tEvent) map[string]any {
+	var vid, vlabel any
+	if e.visitor >= 0 {
+		vid, vlabel = tData.visitors[e.visitor].id, tData.visitors[e.visitor].label
+	}
+	var status, method, path, route, ctype, dur, basis, evidence any
+	if e.kind == "http" {
+		status, method, path, route, ctype, dur = e.status, e.method, e.path, e.path, e.ctype, e.durMS
+		if e.pageView {
+			basis = "content_type"
+		}
+		if e.pageView || e.evidence != "" {
+			evidence = nullable(e.evidence)
+		}
+	}
+	retained := time.Since(e.t) < 29*24*time.Hour
+	trust := "origin_verified"
+	if e.visitor < 0 {
+		trust = "unverified"
+	}
+	var attrs any
+	if e.attrs != nil {
+		attrs = e.attrs
+	}
+	return map[string]any{"id": e.id, "time": e.t, "kind": e.kind, "event": nullable(e.event), "action": nullable(e.action), "project": nullable(e.project),
+		"service": "site", "host": nullable(e.host), "method": method, "path": path, "route": route, "status": status, "origin_status": status, "edge_status": nil,
+		"origin_duration_ms": dur, "content_type": ctype, "page_view": e.pageView, "page_view_basis": basis, "meaningful": !e.static && !e.background,
+		"background": e.background, "static": e.static, "excluded": nil, "referrer": nullable(e.referrer), "referrer_evidence": evidence, "sampled": false,
+		"sample_interval": nil, "security_action": nil, "auth_allowed": nil, "merge_state": "single", "ip_trust": trust, "ip_conflict": false,
+		"visitor_id": vid, "visitor_label": vlabel, "session_id": nullable(e.session), "related_event_id": nil, "attributes": attrs, "sources": []string{"blackbox"},
+		"refs": []map[string]any{{"source": "blackbox", "blackbox_id": e.bbID, "blackbox_epoch": "00000000-0000-4000-8000-000000000001", "likely_retained": retained}}}
+}
+
+func tSessionDetail(r *http.Request, f tFilter) (any, error) {
+	id := r.PathValue("id")
+	for _, s := range tData.sessions {
+		if s.id != id {
+			continue
+		}
+		var timeline, steps []map[string]any
+		var prev *tEvent
+		for _, i := range s.events {
+			e := tData.events[i]
+			timeline = append(timeline, eventJSON(e))
+			if !e.pageView {
+				continue
+			}
+			if prev != nil {
+				ev := e.evidence
+				if ev != "observed_referrer" {
+					ev = "inferred_chronology"
+				}
+				steps = append(steps, map[string]any{"from": map[string]any{"project": prev.project, "host": prev.host, "path": prev.path},
+					"to": map[string]any{"project": e.project, "host": e.host, "path": e.path}, "evidence": ev})
+			}
+			prev = &tData.events[i]
+		}
+		return map[string]any{"session": sessionJSON(s), "timeline": timeline, "transitions": orEmpty(steps)}, nil
+	}
+	return nil, &tErr{404, "not_found", "nothing has that ID"}
+}
+
+func tEventList(r *http.Request, f tFilter) (any, error) {
+	var out []map[string]any
+	for i := range tData.events {
+		e := tData.events[len(tData.events)-1-i]
+		if f.order == "asc" {
+			e = tData.events[i]
+		}
+		if f.in(e) {
+			out = append(out, eventJSON(e))
+		}
+	}
+	return page(out, f), nil
+}
+
+func tReferrals(r *http.Request, f tFilter) (any, error) {
+	ext, internal, landing := map[string]int64{}, map[string]int64{}, map[string]map[string]any{}
+	direct := int64(0)
+	for _, s := range tData.sessions {
+		if s.start.Before(f.from) || !s.start.Before(f.to) {
+			continue
+		}
+		e := tData.events[s.events[0]]
+		if f.project != "" && e.project != f.project {
+			continue
+		}
+		switch h := hostOf(s.referrer); {
+		case s.referrer == "":
+			direct++
+		case isOwnHost(h):
+			internal[h]++
+		default:
+			ext[h]++
+		}
+		k := e.host + e.path
+		if landing[k] == nil {
+			landing[k] = map[string]any{"page": map[string]any{"project": e.project, "host": e.host, "path": e.path}, "sessions": int64(0)}
+		}
+		landing[k]["sessions"] = landing[k]["sessions"].(int64) + 1
+	}
+	var ll []map[string]any
+	for _, v := range landing {
+		ll = append(ll, v)
+	}
+	sort.Slice(ll, func(i, j int) bool { return ll[i]["sessions"].(int64) > ll[j]["sessions"].(int64) })
+	return map[string]any{"external_referrers": named(ext), "internal_referrers": named(internal), "direct_or_unknown_sessions": direct, "landing_pages": orEmpty(ll)}, nil
+}
+
+func tTransitions(r *http.Request, f tFilter) (any, error) {
+	flows := map[string]map[string]any{}
+	both := map[[2]string]map[int]bool{}
+	for _, s := range tData.sessions {
+		if s.start.Before(f.from) || !s.start.Before(f.to) {
+			continue
+		}
+		var prev *tEvent
+		for _, i := range s.events {
+			e := tData.events[i]
+			if !e.pageView {
+				continue
+			}
+			if prev != nil && prev.project != e.project && (f.project == "" || f.project == prev.project || f.project == e.project) {
+				k := prev.project + ">" + e.project
+				if flows[k] == nil {
+					flows[k] = map[string]any{"from_project": prev.project, "from_host": prev.host, "to_project": e.project, "to_host": e.host,
+						"total": int64(0), "observed_referrer": int64(0), "inferred_chronology": int64(0)}
+				}
+				flows[k]["total"] = flows[k]["total"].(int64) + 1
+				if e.evidence == "observed_referrer" {
+					flows[k]["observed_referrer"] = flows[k]["observed_referrer"].(int64) + 1
+				} else {
+					flows[k]["inferred_chronology"] = flows[k]["inferred_chronology"].(int64) + 1
+				}
+				pair := [2]string{min(prev.project, e.project), max(prev.project, e.project)}
+				if both[pair] == nil {
+					both[pair] = map[int]bool{}
+				}
+				both[pair][s.visitor] = true
+			}
+			prev = &tData.events[i]
+		}
+	}
+	var fl, ov []map[string]any
+	for _, v := range flows {
+		fl = append(fl, v)
+	}
+	sort.Slice(fl, func(i, j int) bool { return fl[i]["total"].(int64) > fl[j]["total"].(int64) })
+	for k, v := range both {
+		ov = append(ov, map[string]any{"project_a": k[0], "project_b": k[1], "visitors": int64(len(v))})
+	}
+	sort.Slice(ov, func(i, j int) bool { return ov[i]["visitors"].(int64) > ov[j]["visitors"].(int64) })
+	return map[string]any{"flows": orEmpty(fl), "visitor_overlap": orEmpty(ov)}, nil
+}
+
+func tSecurity(r *http.Request, f tFilter) (any, error) {
+	if tideMode() != "cloudflare" {
+		return map[string]any{"auth_decisions": []any{}, "security_actions": []any{}, "events_with_visitor": 0, "events_without_visitor": 0, "recent": []any{}}, nil
+	}
+	return map[string]any{
+		"auth_decisions":      []map[string]any{{"app": "app-0001", "host": "admin.mobasity.test", "allowed": 2, "denied": 1}},
+		"security_actions":    []map[string]any{{"action": "managed_challenge", "source": "firewallcustom", "sampled_events": 2, "estimated_events": 20}},
+		"events_with_visitor": 3, "events_without_visitor": 2, "recent": []any{},
+	}, nil
+}
+
+func tSourceStatus() []map[string]any {
+	now := time.Now().UTC()
+	var out []map[string]any
+	for _, c := range tSourcesCoverage() {
+		st := map[string]any{"source": c["source"], "partition": c["partition"], "capability": c["capability"], "state": c["state"], "note": c["note"],
+			"epoch": nil, "coverage": "unknown", "window_end": nil, "last_success_at": c["last_success_at"], "last_attempt_at": nil, "last_error_at": nil,
+			"last_error": "", "consecutive_failures": 0, "last_batch_ms": nil, "newest_event_at": c["newest_event_at"], "lag_seconds": nil,
+			"durable": map[string]any{"since": tData.start, "received": 0, "accepted": 0, "ignored": 0, "deduplicated": 0, "malformed": 0, "suppressed": 0,
+				"attrs_lost": 0, "batches": 0, "failures": 0}, "runtime": nil}
+		if c["state"] != "disabled" {
+			n := int64(len(tData.events))
+			st["epoch"], st["coverage"], st["last_attempt_at"], st["last_batch_ms"], st["lag_seconds"] = "00000000-0000-4000-8000-000000000001", "complete_within_retention", now.Add(-20*time.Second), 4, 60.0
+			st["durable"] = map[string]any{"since": tData.start, "received": n + 812, "accepted": n, "ignored": 790, "deduplicated": 14, "malformed": 8, "suppressed": 0,
+				"attrs_lost": 0, "batches": 6480, "failures": 3}
+			if c["state"] == "degraded" {
+				st["last_error"], st["last_error_at"], st["consecutive_failures"] = "Blackbox answered 503: its database is unavailable", now.Add(-40*time.Second), 4
+			}
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+func tStatus(r *http.Request, f tFilter) (any, error) {
+	attention := []string{}
+	if tideMode() == "partial" {
+		attention = append(attention, "blackbox/feed is degraded: Blackbox answered 503: its database is unavailable")
+	}
+	return map[string]any{"version": "v0.0.0-dev", "started_at": tData.start.Add(44 * 24 * time.Hour), "ingesting": true, "sources": tSourceStatus(),
+		"gaps_noted_24h": map[bool]int{true: 1, false: 0}[tideMode() == "partial"], "storage": map[string]any{"database_bytes": 312 << 20, "warning_level": "none"},
+		"api":       map[string]any{"requests": 1840, "errors_5xx": 0, "throttled_429": 2, "p50_ms": 3.1, "p95_ms": 18.4, "sampled_requests": 1840},
+		"attention": attention, "counter_semantics": map[string]any{"durable": "since each source's first read; they survive restarts", "runtime": "since started_at; reset on restart"},
+	}, nil
+}
+
+func tSources(r *http.Request, f tFilter) (any, error) { return tSourceStatus(), nil }
+
+func tStorage(r *http.Request, f tFilter) (any, error) {
+	var samples []map[string]any
+	day := time.Now().UTC().Truncate(24 * time.Hour)
+	for i := 30; i >= 0; i-- {
+		samples = append(samples, map[string]any{"day": day.AddDate(0, 0, -i), "database_bytes": int64(200<<20) + int64(30-i)*int64(3700<<10)})
+	}
+	return map[string]any{"database_bytes": 312 << 20, "categories_sampled_at": time.Now().UTC().Add(-20 * time.Minute),
+		"category_bytes": map[string]int64{"events": 140 << 20, "observations": 98 << 20, "observation_ips": 21 << 20, "sessions": 18 << 20, "visitors": 6 << 20,
+			"visitor_ips": 2 << 20, "gaps": 1 << 20, "access_audit": 1 << 19, "storage_samples": 1 << 18, "other": 25 << 20},
+		"estimated_rows": map[string]int64{"events": int64(len(tData.events)), "sessions": int64(len(tData.sessions)), "visitors": int64(len(tData.visitors))},
+		"warn_gb":        4, "urgent_gb": 5, "warning_level": "none", "last_warned_at": nil, "growth_bytes_per_day": 3.7 * (1 << 20), "growth_bytes_per_30_days": 111.0 * (1 << 20),
+		"projected_days_to_warn": 1022.0, "projected_days_to_urgent": 1298.0, "oldest_event": tData.start, "oldest_observation": tData.start, "daily_samples": samples,
+		"notes": []string{"sizes include indexes; nothing is deleted automatically when a threshold is passed"}}, nil
+}
