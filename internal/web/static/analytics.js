@@ -1,0 +1,1079 @@
+'use strict';
+// Vista's Analytics pages: what Tide reports about visitors, sessions and traffic. Every value goes on the page as text.
+// A visitor's address appears only on that visitor's own page: never in a list, chart, address, storage or message.
+(() => {
+  const V = window.VistaUI;
+  const { h, s, icon, badge, kv, section, panelHead, heading, plural, ago, fmtTime, fmtFull, fmtCount, fmtBytes,
+    fmtSeconds, fmtPct, isNum, niceMax, lineChart, sortRows, sortHeader, store } = V;
+
+  const PAGE = { id: 'analytics', label: 'Analytics', icon: 'chart', render, auto: true, ownRange: true, after: 'activity',
+    sub: 'Visitors, journeys and traffic across the projects, as Tide reports them' };
+  V.registerPage(PAGE);
+
+  const TABS = [
+    ['', 'Overview'], ['journeys', 'Journeys'], ['audience', 'Audience'], ['projects', 'Projects'],
+    ['acquisition', 'Acquisition'], ['events', 'Events and security'], ['collection', 'Collection'],
+  ];
+  const PRESETS = [['24h', 'Last 24 hours', 1], ['7d', 'Last 7 days', 7], ['30d', 'Last 30 days', 30], ['90d', 'Last 90 days', 90],
+    ['12m', 'Last 12 months', 365], ['custom', 'Chosen dates']];
+  const DAY = 864e5;
+  const PALETTE = ['#30a7ff', '#ae75fc', '#20d58a', '#ffbe45', '#27d3d3', '#fc7a52', '#f06bc4', '#8fd14f'];
+
+  // ---------- Ranges and addresses ----------
+
+  // iso is a time as RFC 3339 without milliseconds, as Tide takes it.
+  const iso = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
+
+  // readRange is the range the address names: a rolling preset, or chosen dates.
+  function readRange(params) {
+    let preset = params.get('p') || store.get('vista.analytics.range', '7d');
+    if (!PRESETS.some(([k]) => k === preset)) preset = '7d';
+    let from, to;
+    if (preset === 'custom') {
+      from = Date.parse(params.get('from') || '');
+      to = Date.parse(params.get('to') || '');
+      if (!isNum(from) || !isNum(to) || from >= to) preset = '7d';
+    }
+    if (preset !== 'custom') {
+      const days = PRESETS.find(([k]) => k === preset)[2];
+      to = Math.ceil(Date.now() / 60000) * 60000;
+      from = to - days * DAY;
+    }
+    const span = to - from;
+    const bucket = span <= 2 * DAY ? 'hour' : span <= 120 * DAY ? 'day' : 'month';
+    const label = preset === 'custom' ? `${new Date(from).toLocaleDateString()} to ${new Date(to - 1).toLocaleDateString()}`
+      : PRESETS.find(([k]) => k === preset)[1];
+    return { preset, from, to, span, bucket, label };
+  }
+
+  // keep is the parameters a link inside Analytics carries along: the range and the project.
+  function keep(params) {
+    const out = {};
+    for (const k of ['p', 'from', 'to', 'project']) if (params.get(k)) out[k] = params.get(k);
+    if (out.p !== 'custom') { delete out.from; delete out.to; }
+    return out;
+  }
+  // link is the address of an Analytics view with the range kept, plus extra parameters.
+  function link(sub, params, extra = {}) {
+    const all = { ...keep(params), ...extra };
+    const qs = new URLSearchParams(Object.entries(all).filter(([, v]) => v != null && v !== '')).toString();
+    return `#/analytics${sub ? `/${sub}` : ''}${qs ? `?${qs}` : ''}`;
+  }
+  // visitorHref is a visitor's own page; the opaque ID is the only thing in the address.
+  const visitorHref = (id) => `#/analytics/visitor/${encodeURIComponent(id)}`;
+  // sessionHref links a session with what's needed to find it again if its ID changes.
+  const sessionHref = (params, id, visitor, at) => link(`journeys/${encodeURIComponent(id)}`, params, { visitor, at });
+
+  // reader reads Vista's analytics API for one render, cancelled when a newer one starts.
+  function reader(signal, range) {
+    const base = range ? { from: iso(range.from), to: iso(range.to) } : {};
+    return (path, extra = {}, { noRange = false } = {}) => {
+      const q = new URLSearchParams(Object.entries({ ...(noRange ? {} : base), ...extra }).filter(([, v]) => v != null && v !== ''));
+      const qs = q.toString();
+      return V.api(`/api/v1/analytics/${path}${qs ? `?${qs}` : ''}`, { signal });
+    };
+  }
+  // soft turns a failed read into its error, so one part of a page can fail alone.
+  const soft = (p) => p.then((value) => ({ value }), (err) => {
+    if (err && err.name === 'AbortError') throw err;
+    return { err };
+  });
+
+  // ---------- Values ----------
+
+  // num is a count, or a dash with its reason when it's unknown.
+  const num = (v, why = 'Unknown') => (isNum(v) ? fmtCount(v) : h('span', { class: 'muted', title: why }, '—'));
+  // pageText is a page as host and path.
+  const pageText = (p) => (p && (p.host || p.path) ? `${p.host || ''}${p.path || ''}` : 'unknown page');
+  // projectName is a project's name from its ID, when Tide listed it.
+  const names = new Map();
+  const projectName = (id) => (id ? names.get(id) || id : 'no project');
+  // projectLink links a project's Analytics page.
+  const projectLink = (params, id) => (id ? h('a', { href: link(`projects/${encodeURIComponent(id)}`, params) }, projectName(id)) : h('span', { class: 'muted' }, 'no project'));
+  // visitorLink is a visitor's label, always a link to its page.
+  const visitorLink = (id, label) => (id ? h('a', { class: 'visitor-link', href: visitorHref(id), title: 'Open this visitor' }, label || `Visitor #${id.slice(0, 4).toUpperCase()}…`)
+    : h('span', { class: 'muted', title: 'No trusted address, so no visitor' }, 'no visitor'));
+
+  // changeText compares a value with the previous period of the same length.
+  function changeText(c) {
+    if (!c || c.previous == null) return h('span', { class: 'muted', title: 'The previous period starts before Tide\'s first observation' }, 'no prior period');
+    if (c.change_ratio == null) return h('span', { class: 'muted' }, `previous period ${fmtCount(c.previous)}`);
+    const pct = c.change_ratio * 100;
+    return h('span', { class: pct > 0 ? 't-healthy' : pct < 0 ? 't-degraded' : 'muted', title: `Previous period: ${fmtCount(c.previous)}` },
+      `${pct > 0 ? '▲' : pct < 0 ? '▼' : '='} ${fmtPct(Math.abs(pct), Math.abs(pct) < 10 ? 1 : 0)} vs prior period`);
+  }
+
+  // ---------- Coverage ----------
+
+  const COVERAGE = {
+    complete_within_observed_scope: ['healthy', 'Complete within what Tide observes'],
+    partial: ['degraded', 'Partial'], sampled: ['updating', 'Sampled'], unknown: ['unknown', 'Unknown'],
+    disabled: ['not_connected', 'Not collected'], stale: ['stale', 'Stale'],
+  };
+  const SOURCE_STATE = { ok: ['healthy', 'answering'], degraded: ['degraded', 'failing'], stale: ['stale', 'stale'], unknown: ['unknown', 'never answered'], disabled: ['not_connected', 'off'] };
+  const SOURCE_NAME = { blackbox: 'Blackbox log feed', cloudflare_access: 'Cloudflare Access', cloudflare_security: 'Cloudflare security events', cloudflare_logpush: 'Cloudflare HTTP Logpush' };
+  const sourceName = (x) => SOURCE_NAME[x] || x;
+
+  // collected says whether Tide collects a source at all: a disabled source's count is "not collected", never zero.
+  function collected(env, src) {
+    const list = (env && env.coverage ? env.coverage.sources : []).filter((x) => x.source === src);
+    return list.length > 0 && !list.every((x) => x.state === 'disabled');
+  }
+  // offValue is shown instead of a count from a source that's off.
+  const offValue = (what) => h('span', { class: 'muted', title: `${what} isn't collected: the source is off in Tide's settings` }, 'Not collected');
+
+  // coverageBox says how complete an answer is: its state, notes, gaps and sources.
+  function coverageBox(env, { what = 'This view' } = {}) {
+    if (!env || !env.coverage) return null;
+    const c = env.coverage;
+    const [st, label] = COVERAGE[c.state] || ['unknown', c.state];
+    const gaps = c.gaps || [];
+    return h('div', { class: `coverage cov-${st}`, role: 'note' },
+      h('div', { class: 'coverage-head' }, badge(st, label),
+        h('span', { class: 'muted' }, `${what}${env.range ? `, ${fmtFull(env.range.from)} to ${fmtFull(env.range.to)}` : ''}`),
+        env.generated_at ? h('span', { class: 'muted', title: fmtFull(env.generated_at) }, ` · Tide answered ${ago(env.generated_at)}`) : null),
+      c.notes && c.notes.length ? h('ul', { class: 'notes' }, c.notes.map((n) => h('li', null, n))) : null,
+      gaps.length ? h('div', { class: 'gap-list' }, gaps.map((g) => h('div', { class: 'gap' }, h('i', { class: 'dot warn' }),
+        h('span', null, h('strong', null, `${sourceName(g.source)} gap`), ` (${g.kind})`, g.container ? ` in ${g.container}` : '', ': ',
+          g.from ? fmtFull(g.from) : 'unknown start', ' to ', g.to ? fmtFull(g.to) : 'unknown end', g.detail ? ` · ${g.detail}` : '')))) : null,
+      c.sources && c.sources.length ? h('div', { class: 'chips' }, c.sources.map((x) => {
+        const [sst, word] = SOURCE_STATE[x.state] || ['unknown', x.state];
+        return h('span', { class: `chip ${sst === 'healthy' ? 'ok' : sst === 'not_connected' ? '' : 'warn'}`,
+          title: [x.note, x.capability === 'sampled' ? 'Sampled: each event stands for several' : '', x.last_success_at ? `Last read ${fmtFull(x.last_success_at)}` : ''].filter(Boolean).join(' · ') },
+        `${sourceName(x.source)}${x.partition && x.source !== 'blackbox' ? ` (${x.partition})` : ''}: ${word}${x.capability === 'sampled' && x.state !== 'disabled' ? ', sampled' : ''}`);
+      })) : null);
+  }
+
+  // ---------- Charts ----------
+
+  // nullShades are the trend's buckets with no value: time Tide didn't observe, unknown rather than zero.
+  function nullShades(buckets, key, end) {
+    const out = [];
+    for (let i = 0; i < buckets.length; i++) {
+      if (buckets[i][key] != null) continue;
+      const from = Date.parse(buckets[i].start);
+      let j = i;
+      while (j + 1 < buckets.length && buckets[j + 1][key] == null) j++;
+      out.push({ from, to: j + 1 < buckets.length ? Date.parse(buckets[j + 1].start) : end, kind: 'unknown',
+        label: 'Not observed: before Tide\'s first observation, so unknown, not zero' });
+      i = j;
+    }
+    return out;
+  }
+  // gapShades are the coverage's known gaps.
+  const gapShades = (env) => ((env && env.coverage && env.coverage.gaps) || []).filter((g) => g.from && g.to)
+    .map((g) => ({ from: Date.parse(g.from), to: Date.parse(g.to), kind: 'gap', label: `${sourceName(g.source)} gap (${g.kind}): data may be missing` }));
+
+  // trendChart draws buckets' counts, with unobserved time and gaps shaded and the previous period dashed.
+  function trendChart(env, buckets, range, lines, { previous, height = 220 } = {}) {
+    if (!buckets || !buckets.length) return h('div', { class: 'empty' }, 'Tide returned no buckets for this range.');
+    const series = lines.map(([key, name, color]) => ({ name, color, points: buckets.map((b) => ({ t: Date.parse(b.start), v: b[key] })) }));
+    if (previous && previous.length) {
+      const [key, name, color] = lines[0];
+      series.push({ name: `${name}, previous period`, color, dash: true,
+        points: previous.slice(0, buckets.length).map((b) => ({ t: Date.parse(b.start) + range.span, v: b[key] })) });
+    }
+    const top = niceMax(Math.max(4, ...series.flatMap((se) => se.points.map((p) => (isNum(p.v) ? p.v : 0)))) * 1.1);
+    const axis = (v) => (v >= 1e4 ? `${(v / 1e3).toFixed(0)}k` : fmtCount(Math.round(v)));
+    return [
+      lineChart({ height, from: range.from, to: range.to, yMax: top, axis, tipFmt: fmtCount, label: lines.map((l) => l[1]).join(', ') + ' over time',
+        series, shades: [...nullShades(buckets, lines[0][0], range.to), ...gapShades(env)] }),
+      h('div', { class: 'legend' },
+        series.map((se) => h('span', null, h('i', { class: se.dash ? 'dashed' : '', style: { background: se.dash ? null : se.color, borderColor: se.color } }), se.name)),
+        nullShades(buckets, lines[0][0], range.to).length ? h('span', null, h('i', { class: 'shade-key unknown' }), 'Not observed') : null,
+        gapShades(env).length ? h('span', null, h('i', { class: 'shade-key gap' }), 'Known gap') : null,
+        h('span', { class: 'muted' }, `Per ${range.bucket}`)),
+    ];
+  }
+
+  // bars is a list of labelled counts as bars; "unknown" stays a label of its own.
+  function bars(list, { fmt = fmtCount, max: limit = 8, hrefFor } = {}) {
+    if (!list || !list.length) return h('div', { class: 'empty' }, 'None in this range.');
+    const top = list.slice(0, limit);
+    const max = Math.max(1, ...top.map((x) => x.count));
+    return h('div', { class: 'bars top-list' }, top.map((x) => h('div', { class: 'top-row' },
+      hrefFor ? h('a', { class: 'top-name', href: hrefFor(x), title: x.name }, x.name) : h('span', { class: `top-name ${x.name === 'unknown' ? 'muted' : ''}`, title: x.name }, x.name),
+      h('div', { class: 'bar-track' }, h('div', { class: 'bar-fill', style: { width: `${Math.max(2, x.count / max * 100)}%` } })),
+      h('span', { class: 'bar-value' }, fmt(x.count)))),
+    list.length > limit ? h('div', { class: 'muted small' }, `and ${list.length - limit} more`) : null);
+  }
+
+  // ---------- Page frame ----------
+
+  // render draws the Analytics view the address names.
+  async function render(ctx) {
+    const { params, rest } = ctx;
+    const [sub = '', arg = ''] = rest;
+    const range = readRange(params);
+    const views = { '': viewOverview, journeys: arg ? viewSession : viewJourneys, audience: viewAudience, visitor: viewVisitor,
+      projects: arg ? viewProject : viewProjects, acquisition: viewAcquisition, events: viewEvents, collection: viewCollection };
+    const view = views[sub] || viewOverview;
+    const get = reader(ctx.signal, range);
+    const vctx = { ...ctx, sub, arg, range, get };
+    try {
+      await loadNames(get);
+      const body = await view(vctx);
+      return [heading(PAGE, h('a', { class: 'pill', href: link('collection', params) }, '● Tide')), toolbar(vctx, sub, range), body];
+    } catch (err) {
+      if (err && err.code === 'not_connected') {
+        return [heading(PAGE), toolbar(vctx, sub, range), h('div', { class: 'card panel' }, panelHead('◎', 'Tide isn\'t connected'),
+          h('p', null, 'Analytics reads Tide, Spark\'s analytics service. Vista has no address or token for it, so there is nothing to show; ',
+            'every other page works as before.'),
+          h('p', { class: 'muted' }, err.message))];
+      }
+      // A refresh that fails keeps the page it had; a first load keeps the views reachable.
+      if (ctx.quiet || (err && err.name === 'AbortError')) throw err;
+      return [heading(PAGE), toolbar(vctx, sub, range), h('div', { class: 'error-box', role: 'alert' }, err.message),
+        sub !== 'collection' ? h('p', { class: 'note' }, 'Tide\'s own state is under ', h('a', { href: link('collection', params) }, 'Collection'), '.') : null];
+    }
+  }
+
+  // loadNames keeps project names for labels, refreshed every five minutes.
+  let namesAt = 0;
+  async function loadNames(get) {
+    if (Date.now() - namesAt < 300e3) return;
+    const r = await soft(get('projects', {}, { noRange: true }));
+    if (r.err) {
+      if (r.err.code === 'not_connected') throw r.err;
+      return;
+    }
+    names.clear();
+    for (const p of r.value.data) names.set(p.project.id, p.project.name);
+    namesAt = Date.now();
+  }
+
+  // toolbar is the views and the range, project and comparison controls.
+  function toolbar(ctx, sub, range) {
+    const { params } = ctx;
+    const tabs = h('nav', { class: 'tabs', 'aria-label': 'Analytics views' }, TABS.map(([id, label]) => h('a', {
+      href: link(id, params), 'aria-current': sub === id || (sub === 'visitor' && id === 'audience') ? 'page' : null, 'data-fk': `tab-${id}` }, label)));
+    const go = (changes) => {
+      const next = { ...Object.fromEntries(params), ...changes };
+      for (const k of Object.keys(next)) if (next[k] === '' || next[k] == null) delete next[k];
+      const qs = new URLSearchParams(next).toString();
+      location.hash = `#/analytics${sub ? `/${sub}` : ''}${ctx.arg ? `/${encodeURIComponent(ctx.arg)}` : ''}${qs ? `?${qs}` : ''}`;
+    };
+    const dates = h('form', { class: 'range-dates', hidden: range.preset !== 'custom', onsubmit: (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      const a = String(f.get('from') || ''), b = String(f.get('to') || '');
+      const from = a ? new Date(`${a}T00:00`) : null, to = b ? new Date(`${b}T00:00`) : null;
+      const msg = e.target.querySelector('.form-msg');
+      if (!from || !to || isNaN(from) || isNaN(to)) { msg.textContent = 'Choose both dates.'; return; }
+      to.setDate(to.getDate() + 1); // the last day is included
+      if (to <= from) { msg.textContent = 'The first date must be before the last.'; return; }
+      if (to - from > 366 * DAY) { msg.textContent = 'Tide answers at most 366 days at once.'; return; }
+      go({ p: 'custom', from: iso(from), to: iso(to) });
+    } },
+    h('label', null, h('span', { class: 'sr-only' }, 'First day'), h('input', { class: 'input', type: 'date', name: 'from', value: localDay(range.from) })),
+    h('span', { class: 'muted' }, 'to'),
+    h('label', null, h('span', { class: 'sr-only' }, 'Last day'), h('input', { class: 'input', type: 'date', name: 'to', value: localDay(range.to - 1) })),
+    h('button', { class: 'btn', type: 'submit' }, 'Show'), h('span', { class: 'form-msg t-degraded', 'aria-live': 'polite' }));
+    const preset = h('select', { class: 'select', 'aria-label': 'Time range', onchange: (e) => {
+      if (e.target.value === 'custom') { dates.hidden = false; dates.querySelector('input').focus(); return; }
+      store.set('vista.analytics.range', e.target.value);
+      go({ p: e.target.value, from: '', to: '' });
+    } }, PRESETS.map(([k, label]) => h('option', { value: k, selected: k === range.preset }, label)));
+    const projects = [...names.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+    const project = params.get('project') || '';
+    const showProject = ['', 'journeys', 'audience', 'acquisition', 'events'].includes(sub) && !(sub === 'journeys' && ctx.arg);
+    const projectSel = showProject ? h('select', { class: 'select', 'aria-label': 'Project', onchange: (e) => go({ project: e.target.value, cursor: '' }) },
+      h('option', { value: '' }, 'Every project'), projects.map(([id, name]) => h('option', { value: id, selected: id === project }, name)),
+      project && !names.has(project) ? h('option', { value: project, selected: true }, project) : null) : null;
+    const compare = sub === '' ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: params.get('cmp') === '1',
+      onchange: (e) => go({ cmp: e.target.checked ? '1' : '' }) }), 'Compare with the previous period') : null;
+    const showRange = !['collection', 'visitor'].includes(sub) && !(sub === 'journeys' && ctx.arg);
+    return h('div', { class: 'a-toolbar' }, tabs,
+      showRange ? h('div', { class: 'filters' }, preset, dates, projectSel, compare, h('span', { class: 'muted small' }, range.label)) : null);
+  }
+
+  // localDay is a time's local date for a date field.
+  function localDay(t) {
+    const d = new Date(t);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  // statTile is a count with a comparison or note under it.
+  function statTile(title, ico, value, small, href) {
+    return V.tile(title, ico, value, small, null, href);
+  }
+
+  // ---------- Overview ----------
+
+  async function viewOverview({ params, range, get }) {
+    const project = params.get('project') || '';
+    const prevRange = { from: range.from - range.span, to: range.from };
+    const [ov, tr, st, prev] = await Promise.all([
+      get('overview', { project, bucket: range.bucket }),
+      soft(get('transitions', { project })),
+      soft(get('status', {}, { noRange: true })),
+      params.get('cmp') === '1' ? soft(get('overview', { project, bucket: range.bucket, from: iso(prevRange.from), to: iso(prevRange.to) })) : Promise.resolve(null),
+    ]);
+    V.setUpdated(ov.generated_at);
+    const d = ov.data;
+    const visitorsSmall = d.visitors.unit === 'visitor_windows'
+      ? h('span', { title: 'The range spans several 90-day windows; one person is a different visitor in each, so these are visitor-windows' }, `visitor-windows across ${d.visitors.windows.length} windows`)
+      : 'distinct visitors';
+    const access = collected(ov, 'cloudflare_access'), security = collected(ov, 'cloudflare_security');
+    const tiles = h('div', { class: 'grid grid-kpis' },
+      statTile('Requests', 'network', fmtCount(d.requests.current), changeText(d.requests)),
+      statTile('Page views', 'logs', fmtCount(d.page_views.current), changeText(d.page_views)),
+      statTile('Visitors', 'globe', fmtCount(d.visitors.value), visitorsSmall, link('audience', params)),
+      statTile('Sessions started', 'pulse', fmtCount(d.sessions_started.current), changeText(d.sessions_started), link('journeys', params)),
+      statTile('Server errors', 'errors', h('span', { class: d.responses_5xx ? 'red' : '' }, fmtCount(d.responses_5xx)),
+        `${fmtCount(d.responses_4xx)} client errors (4xx)`, link('events', params, { kind: 'http' })),
+      statTile('Sign-ins and security', 'alert', access ? fmtCount(d.auth_decisions) : offValue('Cloudflare Access'),
+        security ? `${fmtCount(d.security_events_sampled)} sampled security events` : 'Cloudflare security events: not collected', link('events', params, { kind: 'security' })));
+    const trendHost = h('article', { class: 'card panel grid' },
+      panelHead('〽', 'Traffic over time', h('span', { class: 'muted' }, range.label)),
+      trendChart(ov, d.trend, range, [['requests', 'Requests', '#30a7ff'], ['page_views', 'Page views', '#ae75fc'], ['visitors', 'Visitors', '#20d58a']],
+        { previous: prev && prev.value ? prev.value.data.trend : null }),
+      prev && prev.err ? h('p', { class: 'note t-degraded' }, `The previous period couldn't be read: ${prev.err.message}`) : null);
+    const others = h('p', { class: 'note' }, `${plural(d.requests_without_visitor, 'request', 'requests')} had no trusted address, so no visitor; `,
+      `${fmtCount(d.requests_excluded)} excluded (private networks, configured agents). Both count as requests, never as visitors.`);
+    return [
+      coverageBox(ov, { what: 'Overview' }),
+      tiles,
+      trendHost, others,
+      h('div', { class: 'grid grid-2-1' }, topProjectsCard(params, d.top_projects, d.requests.current), flowCard(params, tr, { compact: true })),
+      h('div', { class: 'grid grid-3' },
+        h('article', { class: 'card panel' }, panelHead('◎', 'Top referrers', h('a', { href: link('acquisition', params) }, 'Acquisition')),
+          bars(d.top_referrers), h('p', { class: 'note' }, 'External sites that sent visitors, from observed referrers.')),
+        h('article', { class: 'card panel' }, panelHead('⚠', 'Failures over time', h('a', { href: link('events', params, { kind: 'http' }) }, 'Events')),
+          trendChart(ov, d.trend, range, [['responses_5xx', 'Server errors', '#fc526b'], ['responses_4xx', 'Client errors', '#ffbe45']], { height: 150 })),
+        sourceHealthCard(params, ov, st)),
+    ];
+  }
+
+  // topProjectsCard ranks the projects, each linking to its own Analytics page.
+  function topProjectsCard(params, list, total) {
+    const wrap = h('div', { class: 'scroll-x' });
+    const cols = [
+      { key: 'name', label: 'Project', sort: (p) => p.name, cell: (p) => h('td', { class: 'name-cell' }, h('a', { href: link(`projects/${encodeURIComponent(p.id)}`, params) }, p.name)) },
+      { key: 'requests', label: 'Requests', num: true, sort: (p) => p.requests, cell: (p) => h('td', { class: 'num' }, fmtCount(p.requests),
+        total ? h('div', { class: 'mini-bar' }, h('span', { style: { width: `${Math.max(1, p.requests / total * 100)}%` } })) : null) },
+      { key: 'pv', label: 'Page views', num: true, sort: (p) => p.page_views, cell: (p) => h('td', { class: 'num' }, fmtCount(p.page_views)) },
+      { key: 'visitors', label: 'Visitors', num: true, sort: (p) => p.visitors, cell: (p) => h('td', { class: 'num' }, fmtCount(p.visitors)) },
+      { key: 'sessions', label: 'Sessions', num: true, sort: (p) => p.sessions_started, cell: (p) => h('td', { class: 'num' }, h('a', { href: link('journeys', params, { project: p.id }) }, fmtCount(p.sessions_started))) },
+      { key: 'e5', label: '5xx', num: true, title: 'Server errors', sort: (p) => p.responses_5xx, cell: (p) => h('td', { class: `num ${p.responses_5xx ? 'red' : ''}` }, fmtCount(p.responses_5xx)) },
+    ];
+    const draw = () => wrap.replaceChildren(h('table', { class: 'table' }, h('thead', null, sortHeader('a-top', cols, draw)),
+      h('tbody', null, sortRows('a-top', list, cols).map((p) => h('tr', null, cols.map((c) => c.cell(p)))))));
+    if (list.length) draw();
+    return h('article', { class: 'card panel' }, panelHead('◇', 'Projects', h('a', { href: link('projects', params) }, 'All projects')),
+      list.length ? wrap : h('div', { class: 'empty' }, 'No project had requests in this range.'));
+  }
+
+  // flowCard is the moves between projects, observed versus inferred.
+  function flowCard(params, tr, { compact = false } = {}) {
+    const head = panelHead('⇅', 'Between projects', compact ? h('a', { href: link('acquisition', params) }, 'Acquisition') : null);
+    if (!tr) return null;
+    if (tr.err) return h('article', { class: 'card panel' }, head, h('div', { class: 'empty' }, tr.err.message));
+    const flows = tr.value.data.flows;
+    if (!flows.length) return h('article', { class: 'card panel' }, head, h('div', { class: 'empty' }, 'No session moved between projects in this range.'));
+    const list = flows.slice(0, compact ? 6 : 50);
+    const max = Math.max(...list.map((f) => f.total));
+    return h('article', { class: 'card panel' }, head,
+      h('div', { class: 'flow-list' }, list.map((f) => h('div', { class: 'flow-row' },
+        h('span', { class: 'flow-names' }, projectLink(params, f.from_project), h('span', { class: 'muted' }, ' → '), projectLink(params, f.to_project)),
+        h('div', { class: 'flow-bar', title: `${fmtCount(f.observed_referrer)} with an observed referrer, ${fmtCount(f.inferred_chronology)} inferred from timing` },
+          h('span', { class: 'obs', style: { width: `${f.observed_referrer / max * 100}%` } }), h('span', { class: 'inf', style: { width: `${f.inferred_chronology / max * 100}%` } })),
+        h('span', { class: 'bar-value' }, fmtCount(f.total))))),
+      h('div', { class: 'legend' }, h('span', null, h('i', { class: 'obs-key' }), 'Observed referrer'), h('span', null, h('i', { class: 'inf-key' }), 'Inferred from timing')));
+  }
+
+  // sourceHealthCard is what Tide's answer rests on, and what needs attention in Tide.
+  function sourceHealthCard(params, env, st) {
+    const status = st && st.value ? st.value.data : null;
+    return h('article', { class: 'card panel' }, panelHead('◉', 'Collection', h('a', { href: link('collection', params) }, 'Details')),
+      (env.coverage.sources || []).map((x) => {
+        const [sst, word] = SOURCE_STATE[x.state] || ['unknown', x.state];
+        return h('div', { class: 'list-row' }, h('div', { class: 'list-main' }, h('strong', null, sourceName(x.source)),
+          h('small', null, x.note || '', x.newest_event_at ? ` · newest event ${ago(x.newest_event_at)}` : '')), badge(sst, word));
+      }),
+      status ? (status.attention.length
+        ? h('div', { class: 'section' }, status.attention.map((a) => h('div', { class: 'attn' }, h('i', { class: 'dot warn' }), h('div', { class: 'attn-body' }, h('div', { class: 'attn-title' }, a)))))
+        : h('div', { class: 'all-clear' }, h('i', { class: 'dot healthy' }), 'Tide reports nothing needing attention.'))
+        : h('p', { class: 'note' }, st && st.err ? `Tide's status couldn't be read: ${st.err.message}` : ''));
+  }
+
+  // ---------- Journeys ----------
+
+  // pager loads a list page by page; after the first extra page the view stops refreshing itself.
+  function pager(first, loadMore, drawRows, { noun = 'items', into = 'tbody' } = {}) {
+    const body = into === 'tbody' ? h('tbody') : h('div', { class: into });
+    const box = h('div');
+    const foot = h('div', { class: 'pager' });
+    let count = 0;
+    const seen = new Set();
+    const take = (page) => {
+      // Pages are read live, so an item can move between pages: show each once.
+      const fresh = page.items.filter((x) => !seen.has(x.id));
+      for (const x of fresh) seen.add(x.id);
+      count += fresh.length;
+      body.append(...fresh.map(drawRows));
+      foot.replaceChildren(page.next_cursor ? h('button', { class: 'btn', type: 'button', 'data-fk': 'more', onclick: async (e) => {
+        e.target.disabled = true;
+        box.classList.add('paged'); // keep what's loaded: refreshes wait while it's open
+        try {
+          take(await loadMore(page.next_cursor));
+        } catch (err) {
+          if (err.name !== 'AbortError') foot.replaceChildren(h('div', { class: 'error-box' }, err.message));
+        }
+      } }, `Load more ${noun}`) : h('span', { class: 'muted' }, count ? `${plural(count, noun.replace(/s$/, ''), noun)}; that's all.` : ''));
+    };
+    take(first);
+    return { body, box, foot, empty: count === 0 };
+  }
+
+  async function viewJourneys({ params, range, get }) {
+    const project = params.get('project') || '', visitor = params.get('visitor') || '';
+    const env = await get('sessions', { project, visitor, limit: 50 });
+    V.setUpdated(env.generated_at);
+    const row = (x) => h('tr', null,
+      h('td', { class: 'mono', title: fmtFull(x.started_at) }, h('a', { href: sessionHref(params, x.id, x.visitor_id, x.started_at), 'data-fk': x.id }, fmtTime(x.started_at))),
+      h('td', null, visitorLink(x.visitor_id, x.visitor_label), x.returning ? h('span', { class: 'chip tiny', title: 'This visitor had an earlier session in the same 90-day window' }, 'returning') : null),
+      h('td', { class: 'wrap' }, h('span', { class: 'mono-ish' }, pageText(x.entry)), x.exit && pageText(x.exit) !== pageText(x.entry) ? [h('span', { class: 'muted' }, ' → '), h('span', { class: 'mono-ish' }, pageText(x.exit))] : null),
+      h('td', null, x.projects.map((p, i) => [i ? ', ' : '', projectLink(params, p)])),
+      h('td', { class: 'num' }, fmtCount(x.page_views)), h('td', { class: 'num' }, fmtCount(x.events)),
+      h('td', { class: 'num' }, fmtSeconds(x.observed_duration_s)),
+      h('td', { class: 'muted clip', title: x.referrer || 'No referrer: direct or unknown' }, x.referrer ? hostOf(x.referrer) : 'direct or unknown'));
+    const list = pager(env.data, (cursor) => get('sessions', { project, visitor, limit: 50, cursor }).then((e) => e.data), row, { noun: 'sessions' });
+    list.box.append(h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
+      h('thead', null, h('tr', null, ['Started', 'Visitor', 'Entry → exit', 'Projects', 'Pages', 'Events', 'Duration', 'Referrer'].map((t, i) => h('th', { class: i >= 4 && i <= 6 ? 'num' : '' }, t)))),
+      list.body)), list.foot);
+    return [
+      coverageBox(env, { what: 'Sessions' }),
+      visitor ? h('div', { class: 'filters' }, h('span', { class: 'fchip on' }, 'Only ', visitorLink(visitor), h('a', { href: link('journeys', params, {}), 'aria-label': 'Show every visitor', class: 'chip-x' }, '×'))) : null,
+      h('article', { class: 'card panel' }, panelHead('⌁', 'Sessions that started in the range', h('span', { class: 'muted' }, 'Newest first')),
+        list.empty ? h('div', { class: 'empty' }, 'No session started in this range.') : list.box,
+        h('p', { class: 'note' }, 'A session continues within 15 minutes of activity, and up to 60 with evidence. A late event can change a session, so its address may stop working; Vista then looks it up again.')),
+    ];
+  }
+
+  // hostOf is a referrer's host, shown instead of its whole address.
+  function hostOf(u) {
+    try { return new URL(u).host || u; } catch { return u; }
+  }
+
+  async function viewSession({ params, arg, get }) {
+    let env, moved = null;
+    try {
+      env = await get(`sessions/${encodeURIComponent(arg)}`, {}, { noRange: true });
+    } catch (err) {
+      if (err.status !== 404) throw err;
+      // The ID changed after a late event: find the session that covers the remembered time, as Tide's README says.
+      const visitor = params.get('visitor'), at = Date.parse(params.get('at') || '');
+      if (!visitor || !isNum(at)) return [h('div', { class: 'error-box' }, err.message)];
+      const near = await get('sessions', { visitor, from: iso(at - 3600e3), to: iso(at + 3600e3), limit: 50 }, { noRange: true });
+      const match = near.data.items.find((x) => Date.parse(x.started_at) <= at && at <= Date.parse(x.ended_at))
+        || near.data.items.find((x) => Math.abs(Date.parse(x.started_at) - at) < 60e3);
+      if (!match) {
+        return [h('div', { class: 'card panel' }, panelHead('⌁', 'This session is gone'),
+          h('p', null, 'Tide no longer has it: it was merged into another, re-derived or deleted.'),
+          h('div', { class: 'quick-links' }, h('a', { class: 'btn', href: link('journeys', params, { visitor }) }, 'This visitor\'s sessions'),
+            h('a', { class: 'btn', href: visitorHref(visitor) }, 'The visitor')))];
+      }
+      moved = arg;
+      history.replaceState(null, '', sessionHref(params, match.id, match.visitor_id, match.started_at));
+      env = await get(`sessions/${encodeURIComponent(match.id)}`, {}, { noRange: true });
+    }
+    V.setUpdated(env.generated_at);
+    const d = env.data, x = d.session;
+    return [
+      moved ? h('div', { class: 'banner degraded', role: 'status' }, h('span', { class: 'banner-ico' }, icon('alert', 18)),
+        h('div', { class: 'banner-body' }, 'A late event changed this session\'s ID; this is the session that now covers the same time.')) : null,
+      coverageBox(env, { what: 'This session' }),
+      h('article', { class: 'card panel summary' },
+        panelHead('⌁', h('span', null, 'Session of ', visitorLink(x.visitor_id, x.visitor_label)), x.returning ? h('span', { class: 'pill' }, 'Returning visitor') : null),
+        h('div', { class: 'kv-grid' },
+          kv('Started', fmtFull(x.started_at)), kv('Ended', fmtFull(x.ended_at)), kv('Observed for', fmtSeconds(x.observed_duration_s)),
+          kv('Page views', fmtCount(x.page_views)), kv('Events', fmtCount(x.events)),
+          kv('Came from', x.referrer ? h('span', { class: 'mono-ish', title: x.referrer }, x.referrer) : h('span', { class: 'muted' }, 'Direct or unknown')),
+          kv('Entry', pageText(x.entry)), kv('Exit', pageText(x.exit)),
+          kv('Projects', h('span', null, x.projects.map((p, i) => [i ? ', ' : '', projectLink(params, p)])))),
+        h('div', { class: 'quick-links' },
+          h('a', { class: 'btn', href: visitorHref(x.visitor_id) }, icon('globe', 15), 'Visitor'),
+          h('a', { class: 'btn', href: link('journeys', params, { visitor: x.visitor_id }) }, icon('pulse', 15), 'Their sessions'),
+          h('a', { class: 'btn', href: link('events', params, { session: x.id, p: 'custom',
+            from: iso(Date.parse(x.started_at) - 60e3), to: iso(Date.parse(x.ended_at) + 60e3) }) }, icon('logs', 15), 'Events'))),
+      h('article', { class: 'card panel grid' }, panelHead('⇅', 'Path through the pages'), journeyFlow(d),
+        h('div', { class: 'legend' }, h('span', null, h('i', { class: 'line-key' }), 'Observed referrer'), h('span', null, h('i', { class: 'line-key dashed' }), 'Inferred from timing'))),
+      h('article', { class: 'card panel' }, panelHead('▤', 'Timeline', h('span', { class: 'muted' }, `${plural(d.timeline.length, 'event', 'events')}, oldest first`)),
+        timeline(params, d.timeline),
+        h('p', { class: 'note' }, 'Repeated requests in a row are grouped; open a group or an event for its detail and its line in Blackbox while Blackbox still keeps it (30 days).')),
+    ];
+  }
+
+  // journeyFlow draws the session's pages in order, linked by how each move is known.
+  function journeyFlow(d) {
+    const nodes = [];
+    const edges = [];
+    if (d.transitions.length) {
+      nodes.push(d.transitions[0].from);
+      for (const t of d.transitions) { edges.push(t.evidence); nodes.push(t.to); }
+    } else if (d.session.entry) {
+      nodes.push(d.session.entry);
+    }
+    if (!nodes.length) return h('div', { class: 'empty' }, 'No page views in this session.');
+    const projects = [...new Set(nodes.map((n) => n.project || ''))];
+    const color = (n) => PALETTE[projects.indexOf(n.project || '') % PALETTE.length];
+    const cols = Math.min(4, nodes.length), nw = 196, nh = 52, gx = 56, gy = 44;
+    const W = cols * nw + (cols - 1) * gx + 8, rows = Math.ceil(nodes.length / cols), H = rows * nh + (rows - 1) * gy + 8;
+    const pos = (i) => {
+      const r = Math.floor(i / cols), c = r % 2 ? cols - 1 - (i % cols) : i % cols; // snake, so each move stays short
+      return { x: 4 + c * (nw + gx), y: 4 + r * (nh + gy) };
+    };
+    const svg = s('svg', { class: 'journey', viewBox: `0 0 ${W} ${H}`, role: 'img',
+      'aria-label': `Pages in order: ${nodes.map(pageText).join(', then ')}` },
+    s('defs', null, s('marker', { id: 'arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
+      s('path', { d: 'M0,0 L10,5 L0,10 z', fill: '#9fc6ea' }))));
+    edges.forEach((ev, i) => {
+      const a = pos(i), b = pos(i + 1);
+      let d1;
+      if (a.y === b.y) {
+        const ltr = b.x > a.x;
+        d1 = `M${ltr ? a.x + nw : a.x},${a.y + nh / 2} L${ltr ? b.x - 2 : b.x + nw + 2},${b.y + nh / 2}`;
+      } else {
+        d1 = `M${a.x + nw / 2},${a.y + nh} L${b.x + nw / 2},${b.y - 2}`;
+      }
+      const observed = ev === 'observed_referrer';
+      svg.append(s('path', { d: d1, stroke: '#9fc6ea', 'stroke-width': 1.6, fill: 'none', 'stroke-dasharray': observed ? null : '5 4', 'marker-end': 'url(#arrow)' },
+        s('title', null, observed ? 'Observed: the next page named this one as its referrer' : 'Inferred: next in time, without a referrer')));
+    });
+    nodes.forEach((n, i) => {
+      const { x, y } = pos(i);
+      const full = pageText(n);
+      const short = full.length > 30 ? `${full.slice(0, 29)}…` : full;
+      svg.append(s('g', null, s('title', null, `${i + 1}. ${projectName(n.project)}: ${full}`),
+        s('rect', { x, y, width: nw, height: nh, rx: 7, fill: '#102239', stroke: color(n), 'stroke-width': 1.4 }),
+        s('text', { x: x + 10, y: y + 19, fill: color(n), 'font-size': 11 }, `${i + 1}. ${projectName(n.project)}`),
+        s('text', { x: x + 10, y: y + 37, fill: '#e7effa', 'font-size': 12 }, short)));
+    });
+    return h('div', { class: 'journey-wrap' }, svg);
+  }
+
+  // groupKey is what makes consecutive events "the same" for grouping.
+  const groupKey = (e) => [e.kind, e.method, e.host, e.path, e.status, e.event, e.action, e.page_view].join('|');
+
+  // timeline lists a session's events oldest first, grouping repeats.
+  function timeline(params, events) {
+    const groups = [];
+    for (const e of events) {
+      const last = groups[groups.length - 1];
+      if (last && groupKey(last[0]) === groupKey(e)) last.push(e);
+      else groups.push([e]);
+    }
+    return h('div', { class: 'timeline' }, groups.map((g) => (g.length === 1 ? eventRow(params, g[0], { inSession: true }) : groupRow(params, g))));
+  }
+
+  // groupRow is a run of the same request, opening to each one.
+  function groupRow(params, g) {
+    const more = h('div', { class: 'ev-more group-items', hidden: true });
+    const btn = h('button', { class: 'ev-line', type: 'button', 'aria-expanded': 'false', 'data-fk': `g-${g[0].id}`, onclick: () => {
+      more.hidden = !more.hidden;
+      btn.setAttribute('aria-expanded', String(!more.hidden));
+      if (!more.hidden && !more.childNodes.length) more.append(...g.map((e) => eventRow(params, e, { inSession: true })));
+    } },
+    h('span', { class: 'ev-time', title: `${fmtFull(g[0].time)} to ${fmtFull(g[g.length - 1].time)}` }, clock(g[0].time)),
+    kindTag(g[0]), h('span', { class: 'ev-what' }, h('span', { class: 'count-pill' }, `×${g.length}`), ' ', whatText(g[0])),
+    statusText(g[0]), h('span', { class: 'ev-where muted' }, projectName(g[0].project)));
+    return h('div', { class: 'ev' }, btn, more);
+  }
+
+  // clock is a time of day with seconds.
+  const clock = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const KIND = { http: 'Request', auth: 'Sign-in', security: 'Security', custom: 'Event' };
+  const kindTag = (e) => h('span', { class: `kind k-${e.kind}` }, KIND[e.kind] || e.kind);
+  // whatText says what an event was.
+  function whatText(e) {
+    if (e.kind === 'http') return [h('span', { class: 'muted' }, e.method || ''), ' ', h('span', { class: 'mono-ish' }, `${e.host || ''}${e.path || ''}`),
+      e.page_view ? h('span', { class: 'chip tiny ok', title: 'Counted as a page view' }, 'page view') : null,
+      e.static ? h('span', { class: 'chip tiny' }, 'asset') : null, e.background ? h('span', { class: 'chip tiny' }, 'background') : null];
+    if (e.kind === 'auth') return [`Access sign-in ${e.auth_allowed == null ? '' : e.auth_allowed ? 'allowed' : 'denied'}`, e.host ? h('span', { class: 'muted' }, ` · ${e.host}${e.path || ''}`) : null];
+    if (e.kind === 'security') return [`${(e.security_action || 'security action').replace(/_/g, ' ')}`, e.host ? h('span', { class: 'muted' }, ` · ${e.host}${e.path || ''}`) : null,
+      e.sampled ? h('span', { class: 'chip tiny warn', title: 'Sampled: this event stands for several' }, e.sample_interval ? `sampled, 1 in ${e.sample_interval}` : 'sampled') : null];
+    return [h('span', { class: 'mono-ish' }, [e.event, e.action].filter(Boolean).join(' · ') || 'custom event')];
+  }
+  // statusText is a request's status, colored by class.
+  const statusText = (e) => h('span', { class: `ev-status ${e.status >= 500 ? 'red' : e.status >= 400 ? 'yellow' : 'muted'}` }, e.status != null ? String(e.status) : '');
+
+  // eventRow is one event, opening to its detail.
+  function eventRow(params, e, { inSession = false } = {}) {
+    const more = h('div', { class: 'ev-more', hidden: true });
+    const btn = h('button', { class: 'ev-line', type: 'button', 'aria-expanded': 'false', 'data-fk': `e-${e.id}`, onclick: () => {
+      more.hidden = !more.hidden;
+      btn.setAttribute('aria-expanded', String(!more.hidden));
+      if (!more.hidden && !more.childNodes.length) V.add(more, [eventDetail(params, e, inSession)]);
+    } },
+    h('span', { class: 'ev-time', title: fmtFull(e.time) }, inSession ? clock(e.time) : fmtTime(e.time)),
+    kindTag(e), h('span', { class: 'ev-what' }, whatText(e),
+      inSession && e.referrer_evidence === 'observed_referrer' ? h('span', { class: 'chip tiny ok', title: e.referrer || '' }, 'from referrer') : null,
+      inSession && e.referrer_evidence === 'inferred_chronology' ? h('span', { class: 'chip tiny', title: 'Linked by time, no referrer' }, 'inferred') : null),
+    statusText(e),
+    h('span', { class: 'ev-where muted' }, inSession ? projectName(e.project) : (e.visitor_label || 'no visitor')));
+    return h('div', { class: 'ev' }, btn, more);
+  }
+
+  // eventDetail is an event's fields, its links and its source records.
+  function eventDetail(params, e, inSession) {
+    const refs = (e.refs || []).map((r) => {
+      if (r.source === 'blackbox' && r.blackbox_id != null) {
+        return r.likely_retained === false
+          ? h('div', { class: 'muted' }, `Blackbox line ${r.blackbox_id}: likely past Blackbox's 30 days, so no longer kept.`)
+          : h('div', null, h('a', { href: V.hashFor('logs', { around: r.blackbox_id }) }, `Blackbox line ${r.blackbox_id} in context`));
+      }
+      return h('div', { class: 'muted' }, `${sourceName(r.source)}: no record Vista can open`);
+    });
+    let attrs = '';
+    if (e.attributes != null) { try { attrs = JSON.stringify(e.attributes, null, 2); } catch { attrs = String(e.attributes); } }
+    return [
+      kv('Time', `${fmtFull(e.time)} · ${e.time} UTC`),
+      !inSession ? kv('Visitor', visitorLink(e.visitor_id, e.visitor_label)) : null,
+      !inSession && e.session_id ? kv('Session', h('a', { href: sessionHref(params, e.session_id, e.visitor_id, e.time) }, 'Open the session')) : null,
+      kv('Project', h('span', null, projectLink(params, e.project), e.service ? h('span', { class: 'muted' }, ` / ${e.service}`) : null)),
+      e.referrer ? kv('Referrer', h('span', { class: 'mono-ish' }, e.referrer, e.referrer_evidence ? h('span', { class: 'muted' }, ` (${e.referrer_evidence.replace(/_/g, ' ')})`) : null)) : null,
+      e.kind === 'http' ? kv('Answer', [e.status != null ? `${e.status}` : '—', e.origin_status != null && e.origin_status !== e.status ? ` (origin ${e.origin_status})` : '',
+        e.edge_status != null ? ` · edge ${e.edge_status}` : '', isNum(e.origin_duration_ms) ? ` · ${e.origin_duration_ms} ms at the origin` : '', e.content_type ? ` · ${e.content_type}` : ''].join('')) : null,
+      e.page_view ? kv('Page view because', (e.page_view_basis || 'unknown').replace(/_/g, ' ')) : null,
+      kv('Seen by', `${(e.sources || []).map(sourceName).join(' and ') || 'unknown'} · ${e.merge_state.replace(/_/g, ' ')}`),
+      kv('Address trust', `${e.ip_trust.replace(/_/g, ' ')}${e.ip_conflict ? ', with a conflict between sources' : ''}`),
+      e.excluded ? kv('Excluded', e.excluded) : null,
+      e.sampled ? kv('Sampled', e.sample_interval ? `Each sampled event stands for ${e.sample_interval}` : 'Yes') : null,
+      h('div', { class: 'log-actions' }, refs),
+      attrs ? h('pre', null, attrs) : null,
+    ];
+  }
+
+  // ---------- Audience and visitors ----------
+
+  async function viewAudience({ params, get }) {
+    const project = params.get('project') || '';
+    const [ov, tr, env] = await Promise.all([get('overview', { project }), soft(get('traffic', { project })), get('visitors', { project, limit: 50 })]);
+    V.setUpdated(env.generated_at);
+    const vc = ov.data.visitors;
+    const a = tr.value ? tr.value.data.audience : null;
+    const row = (v) => h('tr', null,
+      h('td', null, visitorLink(v.id, v.label), v.sessions > 1 ? h('span', { class: 'chip tiny', title: 'More than one session in this 90-day window' }, 'returning') : null),
+      h('td', { class: 'num', title: fmtFull(v.first_seen) }, fmtTime(v.first_seen)),
+      h('td', { class: 'num', title: fmtFull(v.last_seen) }, ago(v.last_seen)),
+      h('td', { class: 'num' }, h('a', { href: link('journeys', params, { visitor: v.id }) }, fmtCount(v.sessions))),
+      h('td', { class: 'num' }, fmtCount(v.page_views)), h('td', { class: 'num' }, fmtCount(v.events)),
+      h('td', null, v.projects.map((p, i) => [i ? ', ' : '', projectLink(params, p)])),
+      h('td', { class: 'muted' }, clientText(v.client)));
+    const list = pager(env.data, (cursor) => get('visitors', { project, limit: 50, cursor }).then((e) => e.data), row, { noun: 'visitors' });
+    list.box.append(h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
+      h('thead', null, h('tr', null, ['Visitor', 'First seen', 'Last seen', 'Sessions', 'Page views', 'Events', 'Projects', 'Client'].map((t, i) => h('th', { class: i >= 1 && i <= 5 ? 'num' : '' }, t)))),
+      list.body)), list.foot);
+    return [
+      coverageBox(env, { what: 'Visitors' }),
+      h('div', { class: 'grid grid-auto' },
+        statTile(vc.unit === 'visitor_windows' ? 'Visitor-windows' : 'Visitors', 'globe', fmtCount(vc.value),
+          vc.unit === 'visitor_windows' ? `across ${vc.windows.length} 90-day windows` : 'in one 90-day window'),
+        statTile('Sessions started', 'pulse', fmtCount(ov.data.sessions_started.current), changeText(ov.data.sessions_started), link('journeys', params)),
+        statTile('Requests without a visitor', 'network', fmtCount(ov.data.requests_without_visitor), 'No trusted address')),
+      h('article', { class: 'card panel' }, panelHead('◎', 'What a visitor is'),
+        h('p', null, 'A visitor is one client address within one fixed 90-day window, under an opaque label: not a verified person. ',
+          'Shared addresses, VPNs and NAT join people; one person on two networks is two visitors. IDs never link across windows, ',
+          'so a range spanning windows counts visitor-windows.'),
+        vc.windows.length ? h('div', { class: 'chips' }, vc.windows.map((w) => h('span', { class: 'chip', title: `${fmtFull(w.window_start)} to ${fmtFull(w.window_end)}` },
+          `Window ${w.window}: ${fmtCount(w.visitors)} visitors, ends ${new Date(w.window_end).toLocaleDateString()}`))) : null),
+      a ? h('div', { class: 'grid grid-auto' },
+        h('article', { class: 'card panel' }, panelHead('▣', 'Client types'), bars(a.client_classes)),
+        h('article', { class: 'card panel' }, panelHead('◎', 'Browsers'), bars(a.browsers)),
+        h('article', { class: 'card panel' }, panelHead('▣', 'Operating systems'), bars(a.operating_systems)),
+        h('article', { class: 'card panel' }, panelHead('◎', 'Countries'), bars(a.countries),
+          h('p', { class: 'note' }, 'Only when Cloudflare gives it; otherwise unknown.')))
+        : h('div', { class: 'error-box' }, `Coarse client details couldn't be read: ${tr.err.message}`),
+      h('article', { class: 'card panel' }, panelHead('◇', 'Visitors active in the range', h('span', { class: 'muted' }, 'Most recent first')),
+        list.empty ? h('div', { class: 'empty' }, 'No visitor was active in this range.') : list.box,
+        h('p', { class: 'note' }, 'Sessions, page views and events count only the range; first and last seen span the visitor\'s whole 90-day window. Open a visitor for their addresses and journeys.')),
+    ];
+  }
+
+  // clientText is a visitor's coarse client.
+  const clientText = (c) => [c.browser, c.os, c.country].filter(Boolean).join(' · ') || 'not observed';
+
+  async function viewVisitor({ params, arg, get }) {
+    let env;
+    try {
+      env = await get(`visitors/${encodeURIComponent(arg)}`, {}, { noRange: true });
+    } catch (err) {
+      if (err.status === 404) {
+        return [h('div', { class: 'card panel' }, panelHead('◎', 'No such visitor'), h('p', null, err.message),
+          h('p', { class: 'muted' }, 'A deleted visitor stays deleted. If Tide\'s visitor key changed, every earlier visitor link stopped working.'))];
+      }
+      throw err;
+    }
+    V.setUpdated(env.generated_at);
+    const v = env.data;
+    const c = v.client;
+    return [
+      h('article', { class: 'card panel visitor-head' },
+        h('div', { class: 'panel-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Visitor'), h('h2', { class: 'visitor-title' }, v.label)),
+          h('span', { class: 'pill' }, `Window ${v.window}, until ${new Date(v.window_end).toLocaleDateString()}`)),
+        h('div', { class: 'banner info', role: 'note' }, h('span', { class: 'banner-ico' }, icon('alert', 18)),
+          h('div', { class: 'banner-body' }, h('strong', null, 'An approximate identity. '), v.note || 'A visitor is one client address within one 90-day window, not a verified person.')),
+        h('div', { class: 'section' }, h('h3', null, 'Observed addresses'),
+          v.addresses.length ? h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
+            h('thead', null, h('tr', null, h('th', null, 'Address'), h('th', { class: 'num' }, 'First seen'), h('th', { class: 'num' }, 'Last seen'))),
+            h('tbody', null, v.addresses.map((a) => h('tr', null, h('td', { class: 'mono ip' }, a.ip),
+              h('td', { class: 'num', title: fmtFull(a.first_seen) }, fmtFull(a.first_seen)), h('td', { class: 'num', title: fmtFull(a.last_seen) }, fmtFull(a.last_seen)))))))
+            : h('div', { class: 'muted' }, 'Tide holds no address for this visitor.'),
+          h('p', { class: 'note' }, 'Shown only here, to signed-in admins. Tide records every read of this page. Vista keeps no copy and doesn\'t put it in the page\'s address.'))),
+      h('div', { class: 'grid grid-1-1' },
+        h('article', { class: 'card panel' }, panelHead('◇', 'Activity'),
+          kv('First seen', fmtFull(v.first_seen)), kv('Last seen', `${fmtFull(v.last_seen)} (${ago(v.last_seen)})`),
+          kv('Sessions', h('a', { href: link('journeys', params, { visitor: v.id, p: '90d' }) }, fmtCount(v.sessions))),
+          kv('Page views', fmtCount(v.page_views)), kv('Requests and events', fmtCount(v.events)),
+          kv('Failures', h('a', { href: link('events', params, { visitor: v.id, kind: 'http', p: '90d' }) }, 'Their requests, with statuses, in Events')),
+          kv('Projects', h('span', null, v.projects.map((p, i) => [i ? ', ' : '', projectLink(params, p)])))),
+        h('article', { class: 'card panel' }, panelHead('▣', 'Client'),
+          kv('Type', c.class || h('span', { class: 'muted' }, 'Not observed')), kv('Browser', c.browser || h('span', { class: 'muted' }, 'Not observed')),
+          kv('Operating system', c.os || h('span', { class: 'muted' }, 'Not observed')), kv('Country', c.country || h('span', { class: 'muted' }, 'Not observed')),
+          h('p', { class: 'note' }, 'Coarse families only; Tide keeps no user agent or anything finer.'))),
+      h('article', { class: 'card panel' }, panelHead('⌁', 'Recent sessions', h('a', { href: link('journeys', params, { visitor: v.id, p: '90d' }) }, 'All their sessions')),
+        v.recent_sessions.length ? h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
+          h('thead', null, h('tr', null, ['Started', 'Entry → exit', 'Projects', 'Pages', 'Duration'].map((t, i) => h('th', { class: i >= 3 ? 'num' : '' }, t)))),
+          h('tbody', null, v.recent_sessions.map((x) => h('tr', null,
+            h('td', { class: 'mono' }, h('a', { href: sessionHref(params, x.id, x.visitor_id, x.started_at) }, fmtTime(x.started_at))),
+            h('td', { class: 'wrap' }, pageText(x.entry), pageText(x.exit) !== pageText(x.entry) ? ` → ${pageText(x.exit)}` : ''),
+            h('td', null, x.projects.map((p, i) => [i ? ', ' : '', projectLink(params, p)])),
+            h('td', { class: 'num' }, fmtCount(x.page_views)), h('td', { class: 'num' }, fmtSeconds(x.observed_duration_s)))))))
+          : h('div', { class: 'empty' }, 'No sessions.')),
+    ];
+  }
+
+  // ---------- Projects ----------
+
+  async function viewProjects({ params, get }) {
+    const env = await get('projects');
+    V.setUpdated(env.generated_at);
+    const rows = env.data;
+    const total = rows.reduce((n, x) => n + x.stats.requests, 0);
+    const wrap = h('div', { class: 'scroll-x' });
+    const cols = [
+      { key: 'name', label: 'Project', sort: (x) => x.project.name, cell: (x) => h('td', { class: 'name-cell' },
+        h('a', { href: link(`projects/${encodeURIComponent(x.project.id)}`, params) }, x.project.name), h('div', { class: 'cov' }, x.project.hosts.join(', ') || 'no hosts')) },
+      { key: 'requests', label: 'Requests', num: true, sort: (x) => x.stats.requests, cell: (x) => h('td', { class: 'num' }, fmtCount(x.stats.requests),
+        total ? h('div', { class: 'mini-bar' }, h('span', { style: { width: `${Math.max(1, x.stats.requests / total * 100)}%` } })) : null) },
+      { key: 'pv', label: 'Page views', num: true, sort: (x) => x.stats.page_views, cell: (x) => h('td', { class: 'num' }, fmtCount(x.stats.page_views)) },
+      { key: 'visitors', label: 'Visitors', num: true, sort: (x) => x.stats.visitors, cell: (x) => h('td', { class: 'num' }, fmtCount(x.stats.visitors)) },
+      { key: 'sessions', label: 'Sessions', num: true, sort: (x) => x.stats.sessions_started, cell: (x) => h('td', { class: 'num' }, fmtCount(x.stats.sessions_started)) },
+      { key: 'e5', label: '5xx', num: true, sort: (x) => x.stats.responses_5xx, cell: (x) => h('td', { class: `num ${x.stats.responses_5xx ? 'red' : ''}` }, fmtCount(x.stats.responses_5xx)) },
+      { key: 'aliases', label: 'Also called', cell: (x) => h('td', { class: 'muted' }, x.project.aliases.join(', ') || '—') },
+    ];
+    const draw = () => wrap.replaceChildren(h('table', { class: 'table' }, h('thead', null, sortHeader('a-projects', cols, draw)),
+      h('tbody', null, sortRows('a-projects', rows.slice().sort((a, b) => b.stats.requests - a.stats.requests), cols).map((x) => h('tr', null, cols.map((c) => c.cell(x)))))));
+    draw();
+    return [coverageBox(env, { what: 'Projects' }),
+      h('article', { class: 'card panel' }, panelHead('◇', 'Projects Tide counts'), rows.length ? wrap : h('div', { class: 'empty' }, 'Tide counts no project yet.'),
+        h('p', { class: 'note' }, 'A site is counted once it logs its requests in the standard format. A project not listed here isn\'t instrumented: that\'s unknown, not zero traffic.'))];
+  }
+
+  async function viewProject({ params, arg, range, get }) {
+    const cmp = params.get('vs') || '';
+    const [env, ov, other] = await Promise.all([
+      get(`projects/${encodeURIComponent(arg)}`, { bucket: range.bucket }),
+      soft(get('overview', { project: arg })),
+      cmp ? soft(get(`projects/${encodeURIComponent(cmp)}`)) : Promise.resolve(null),
+    ]);
+    V.setUpdated(env.generated_at);
+    const p = env.data.project, st = env.data.stats, t = env.data.traffic;
+    const o = ov.value ? ov.value.data : null;
+    const logpush = collected(env, 'cloudflare_logpush');
+    const others = [...names.entries()].filter(([id]) => id !== p.id);
+    const compareSel = h('select', { class: 'select', 'aria-label': 'Compare with another project', onchange: (e) => {
+      location.hash = link(`projects/${encodeURIComponent(p.id)}`, params, { vs: e.target.value });
+    } }, h('option', { value: '' }, 'Compare with…'), others.map(([id, name]) => h('option', { value: id, selected: id === cmp }, name)));
+    const ost = other && other.value ? other.value.data.stats : null;
+    const cmpRow = (label, key) => h('tr', null, h('th', { scope: 'row' }, label), h('td', { class: 'num' }, fmtCount(st[key])),
+      h('td', { class: 'num' }, ost ? fmtCount(ost[key]) : '—'));
+    return [
+      coverageBox(env, { what: p.name }),
+      h('article', { class: 'card panel summary' },
+        panelHead('◇', p.name, h('div', { class: 'panel-tools' }, compareSel)),
+        h('div', { class: 'kv-grid' }, kv('ID', h('span', { class: 'mono' }, p.id)), kv('Also called', p.aliases.join(', ') || '—'),
+          kv('Hosts', p.hosts.join(', ') || '—'), kv('Services', p.services.join(', ') || '—')),
+        h('div', { class: 'quick-links' },
+          h('a', { class: 'btn', href: V.hashFor('projects', { project: p.id }) }, icon('box', 15), 'Status and deploys'),
+          h('a', { class: 'btn', href: link('journeys', params, { project: p.id }) }, icon('pulse', 15), 'Journeys'),
+          h('a', { class: 'btn', href: link('events', params, { project: p.id }) }, icon('logs', 15), 'Events'),
+          h('a', { class: 'btn', href: V.hashFor('logs', { project: p.id, range: '24h' }) }, icon('logs', 15), 'Logs'))),
+      h('div', { class: 'grid grid-kpis' },
+        statTile('Requests', 'network', fmtCount(st.requests), o ? changeText(o.requests) : ''),
+        statTile('Page views', 'logs', fmtCount(st.page_views), o ? changeText(o.page_views) : ''),
+        statTile('Visitors', 'globe', fmtCount(st.visitors), o && o.visitors.unit === 'visitor_windows' ? 'visitor-windows' : 'distinct visitors'),
+        statTile('Sessions started', 'pulse', fmtCount(st.sessions_started), o ? changeText(o.sessions_started) : ''),
+        statTile('Server errors', 'errors', h('span', { class: st.responses_5xx ? 'red' : '' }, fmtCount(st.responses_5xx)), ''),
+        statTile('Origin time, p95', 'gauge', isNum(t.origin_latency_ms.p95) ? `${t.origin_latency_ms.p95} ms` : '—',
+          isNum(t.origin_latency_ms.p50) ? `p50 ${t.origin_latency_ms.p50} ms · p99 ${t.origin_latency_ms.p99} ms` : 'No timed requests')),
+      cmp ? h('article', { class: 'card panel' }, panelHead('⇅', `${p.name} and ${projectName(cmp)}`),
+        other.err ? h('div', { class: 'empty' }, other.err.message) : h('div', { class: 'scroll-x' }, h('table', { class: 'table compare' },
+          h('thead', null, h('tr', null, h('th', null, ''), h('th', { class: 'num' }, p.name), h('th', { class: 'num' }, projectName(cmp)))),
+          h('tbody', null, cmpRow('Requests', 'requests'), cmpRow('Page views', 'page_views'), cmpRow('Visitors', 'visitors'),
+            cmpRow('Sessions started', 'sessions_started'), cmpRow('Server errors', 'responses_5xx'))))) : null,
+      h('article', { class: 'card panel grid' }, panelHead('〽', 'Traffic over time', h('span', { class: 'muted' }, range.label)),
+        trendChart(env, t.buckets, range, [['requests', 'Requests', '#30a7ff'], ['page_views', 'Page views', '#ae75fc'], ['responses_5xx', 'Server errors', '#fc526b']])),
+      h('div', { class: 'grid grid-3' },
+        h('article', { class: 'card panel' }, panelHead('▥', 'Answers'), bars(t.status_classes), h('div', { class: 'eyebrow section-gap' }, 'Methods'), bars(t.methods)),
+        h('article', { class: 'card panel' }, panelHead('◉', 'Where requests were seen'),
+          kv('Origin only', fmtCount(t.by_source.origin_only)),
+          kv('Edge only', logpush ? fmtCount(t.by_source.edge_only) : offValue('Cloudflare HTTP Logpush')),
+          kv('Edge and origin, merged', logpush ? fmtCount(t.by_source.edge_and_origin) : offValue('Cloudflare HTTP Logpush')),
+          kv('Not merged (ambiguous)', fmtCount(t.by_source.ambiguous_unmerged)), kv('Hand-written lines', fmtCount(t.by_source.legacy_lines)),
+          kv('Bytes sent, origin', isNum(t.response_bytes.origin_observed) ? `${fmtBytes(t.response_bytes.origin_observed)} over ${plural(t.response_bytes.origin_samples, 'request', 'requests')}` : 'Not measured'),
+          kv('Bytes sent, edge', logpush ? (isNum(t.response_bytes.edge_observed) ? fmtBytes(t.response_bytes.edge_observed) : 'Not measured') : offValue('Cloudflare HTTP Logpush')),
+          h('p', { class: 'note' }, 'Edge and origin measure different things and are never added together.')),
+        h('article', { class: 'card panel' }, panelHead('◎', 'Custom events'), bars(env.data.custom_events),
+          h('p', { class: 'note' }, 'Events the app logs itself, such as a signup.'))),
+      h('div', { class: 'grid grid-2-1' },
+        h('article', { class: 'card panel' }, panelHead('▤', 'Top pages and routes'), routesTable(params, t.top_routes)),
+        h('article', { class: 'card panel' }, panelHead('◎', 'Browsers'), bars(t.audience.browsers), h('div', { class: 'eyebrow section-gap' }, 'Countries'), bars(t.audience.countries))),
+    ];
+  }
+
+  // routesTable is the busiest paths.
+  function routesTable(params, routes) {
+    if (!routes.length) return h('div', { class: 'empty' }, 'No requests in this range.');
+    return h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
+      h('thead', null, h('tr', null, h('th', null, 'Path'), h('th', { class: 'num' }, 'Requests'), h('th', { class: 'num' }, 'Page views'))),
+      h('tbody', null, routes.map((r) => h('tr', null, h('td', { class: 'mono-ish wrap' }, `${r.host || ''}${r.path}`),
+        h('td', { class: 'num' }, fmtCount(r.requests)), h('td', { class: 'num' }, fmtCount(r.page_views)))))));
+  }
+
+  // ---------- Acquisition ----------
+
+  async function viewAcquisition({ params, get }) {
+    const project = params.get('project') || '';
+    const [ref, tr] = await Promise.all([get('referrals', { project }), get('transitions', { project })]);
+    V.setUpdated(ref.generated_at);
+    const r = ref.data, t = tr.data;
+    return [
+      coverageBox(ref, { what: 'Referrals' }),
+      h('div', { class: 'grid grid-auto' },
+        statTile('Direct or unknown', 'target', fmtCount(r.direct_or_unknown_sessions), 'Sessions with no referrer'),
+        statTile('From other sites', 'globe', fmtCount(r.external_referrers.reduce((n, x) => n + x.count, 0)), plural(r.external_referrers.length, 'site', 'sites')),
+        statTile('From Spark\'s own sites', 'network', fmtCount(r.internal_referrers.reduce((n, x) => n + x.count, 0)), 'Internal referrers'),
+        statTile('Moves between projects', 'chart', fmtCount(t.flows.reduce((n, f) => n + f.total, 0)), `${fmtCount(t.flows.reduce((n, f) => n + f.observed_referrer, 0))} observed`)),
+      h('article', { class: 'card panel grid' }, panelHead('⇅', 'How visitors move between projects'), flowDiagram(params, t.flows),
+        h('div', { class: 'legend' }, h('span', null, h('i', { class: 'obs-key' }), 'Observed referrer'), h('span', null, h('i', { class: 'inf-key' }), 'Inferred from timing')),
+        h('p', { class: 'note' }, 'Observed means the next page named the previous one as its referrer. Inferred means it came next in time without one: likely, not proven.')),
+      h('div', { class: 'grid grid-1-1' }, flowCard(params, { value: tr }), overlapCard(params, t.visitor_overlap)),
+      h('div', { class: 'grid grid-3' },
+        h('article', { class: 'card panel' }, panelHead('◎', 'Other sites'), bars(r.external_referrers, { max: 12 })),
+        h('article', { class: 'card panel' }, panelHead('◎', 'Spark\'s own sites'), bars(r.internal_referrers, { max: 12 })),
+        h('article', { class: 'card panel' }, panelHead('▤', 'Landing pages'), r.landing_pages.length
+          ? h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
+            h('thead', null, h('tr', null, h('th', null, 'Page'), h('th', null, 'Project'), h('th', { class: 'num' }, 'Sessions'))),
+            h('tbody', null, r.landing_pages.slice(0, 25).map((l) => h('tr', null, h('td', { class: 'mono-ish wrap' }, pageText(l.page)),
+              h('td', null, projectLink(params, l.page.project)), h('td', { class: 'num' }, fmtCount(l.sessions)))))))
+          : h('div', { class: 'empty' }, 'No sessions in this range.'))),
+    ];
+  }
+
+  // overlapCard is visitors seen on both of two projects in the same window.
+  function overlapCard(params, list) {
+    return h('article', { class: 'card panel' }, panelHead('◉', 'Shared visitors'),
+      list.length ? h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
+        h('thead', null, h('tr', null, h('th', null, 'Projects'), h('th', { class: 'num' }, 'Visitors on both'))),
+        h('tbody', null, list.map((o) => h('tr', null, h('td', null, projectLink(params, o.project_a), ' and ', projectLink(params, o.project_b)),
+          h('td', { class: 'num' }, fmtCount(o.visitors)))))))
+        : h('div', { class: 'empty' }, 'No visitor was seen on two projects in this range.'),
+      h('p', { class: 'note' }, 'Within one 90-day window, since visitors never link across windows.'));
+  }
+
+  // flowDiagram draws projects on the left sending visitors to projects on the right, split by evidence.
+  function flowDiagram(params, flows) {
+    const list = flows.filter((f) => f.total > 0).slice(0, 24);
+    if (!list.length) return h('div', { class: 'empty' }, 'No session moved between projects in this range.');
+    const key = (p) => p || '(none)';
+    const sum = (k) => {
+      const m = new Map();
+      for (const f of list) m.set(key(f[k]), (m.get(key(f[k])) || 0) + f.total);
+      return [...m.entries()].sort((a, b) => b[1] - a[1]);
+    };
+    const left = sum('from_project'), right = sum('to_project');
+    const total = list.reduce((n, f) => n + f.total, 0);
+    const W = 760, nodeW = 14, gap = 10, H = Math.max(160, Math.max(left.length, right.length) * 34 + 40);
+    const scale = (H - 20 - gap * Math.max(left.length, right.length)) / total;
+    const place = (side) => { let y = 10; const m = new Map(); for (const [k, v] of side) { const hgt = Math.max(4, v * scale); m.set(k, { y, h: hgt, used: 0 }); y += hgt + gap; } return m; };
+    const L = place(left), R = place(right);
+    const colors = new Map(left.map(([k], i) => [k, PALETTE[i % PALETTE.length]]));
+    const x0 = 160, x1 = W - 160;
+    const svg = s('svg', { class: 'flows', viewBox: `0 0 ${W} ${H}`, role: 'img',
+      'aria-label': list.map((f) => `${projectName(f.from_project)} to ${projectName(f.to_project)}: ${f.total}`).join('; ') },
+    s('defs', null, s('pattern', { id: 'hatch', width: 6, height: 6, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' },
+      s('rect', { width: 6, height: 6, fill: 'rgba(159,198,234,0.08)' }), s('line', { x1: 0, y1: 0, x2: 0, y2: 6, stroke: 'rgba(159,198,234,0.55)', 'stroke-width': 2 }))));
+    const band = (a, b, ha, hb, fill, title) => {
+      const xm = (x0 + nodeW + x1) / 2;
+      svg.append(s('path', { d: `M${x0 + nodeW},${a} C${xm},${a} ${xm},${b} ${x1},${b} L${x1},${b + hb} C${xm},${b + hb} ${xm},${a + ha} ${x0 + nodeW},${a + ha} Z`,
+        fill, opacity: 0.85 }, s('title', null, title)));
+    };
+    for (const f of list) {
+      const a = L.get(key(f.from_project)), b = R.get(key(f.to_project));
+      const label = `${projectName(f.from_project)} → ${projectName(f.to_project)}`;
+      for (const [n, fill, word] of [[f.observed_referrer, colors.get(key(f.from_project)), 'observed referrer'], [f.inferred_chronology, 'url(#hatch)', 'inferred from timing']]) {
+        if (!n) continue;
+        const hh = n * scale;
+        band(a.y + a.used, b.y + b.used, hh, hh, fill, `${label}: ${fmtCount(n)} ${word}`);
+        a.used += hh; b.used += hh;
+      }
+    }
+    for (const [side, m, x, anchor, tx] of [[left, L, x0, 'end', x0 - 8], [right, R, x1, 'start', x1 + nodeW + 8]]) {
+      for (const [k, v] of side) {
+        const n = m.get(k);
+        svg.append(s('rect', { x, y: n.y, width: nodeW, height: n.h, rx: 2, fill: colors.get(k) || '#8397b0' }),
+          s('text', { x: tx, y: n.y + n.h / 2 + 4, 'text-anchor': anchor, fill: '#e7effa', 'font-size': 12 }, `${projectName(k === '(none)' ? '' : k)} (${fmtCount(v)})`));
+      }
+    }
+    return h('div', { class: 'flows-wrap' }, svg);
+  }
+
+  // ---------- Events and security ----------
+
+  const EVENT_FIELDS = [['service', 'Service'], ['host', 'Host'], ['source', 'Source'], ['event', 'Event'], ['action', 'Action']];
+
+  async function viewEvents({ params, range, get }) {
+    const f = { project: params.get('project') || '', kind: params.get('kind') || '', order: params.get('order') || 'desc',
+      visitor: params.get('visitor') || '', session: params.get('session') || '' };
+    for (const [k] of EVENT_FIELDS) f[k] = params.get(k) || '';
+    const query = { ...f, limit: 100 };
+    const [env, sec] = await Promise.all([get('events', query), soft(get('security', { project: f.project, host: f.host }))]);
+    V.setUpdated(env.generated_at);
+    const form = h('form', { class: 'filters', onsubmit: (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const next = { kind: fd.get('kind'), order: fd.get('order'), visitor: f.visitor, session: f.session };
+      for (const [k] of EVENT_FIELDS) next[k] = String(fd.get(k) || '').trim();
+      location.hash = link('events', params, next);
+    } },
+    h('select', { class: 'select', name: 'kind', 'aria-label': 'Kind' }, [['', 'Every kind'], ['http', 'Requests'], ['auth', 'Sign-ins'], ['security', 'Security'], ['custom', 'Custom events']]
+      .map(([v, l]) => h('option', { value: v, selected: v === f.kind }, l))),
+    EVENT_FIELDS.map(([k, l]) => h('input', { class: 'input short', name: k, placeholder: l, 'aria-label': l, value: f[k], maxlength: 128, pattern: '[A-Za-z0-9_.:\\-]+' })),
+    h('select', { class: 'select', name: 'order', 'aria-label': 'Order' }, h('option', { value: 'desc', selected: f.order === 'desc' }, 'Newest first'), h('option', { value: 'asc', selected: f.order === 'asc' }, 'Oldest first')),
+    h('button', { class: 'btn', type: 'submit' }, 'Filter'));
+    const chip = (label, key) => (f[key] ? h('span', { class: 'fchip on' }, label, h('a', { href: link('events', params, { ...f, [key]: '' }), class: 'chip-x', 'aria-label': `Remove the ${key} filter` }, '×')) : null);
+    const list = pager(env.data, (cursor) => get('events', { ...query, cursor }).then((e) => e.data), (e) => eventRow(params, e), { noun: 'events', into: 'timeline' });
+    list.box.append(list.body, list.foot);
+    return [
+      coverageBox(env, { what: 'Events' }),
+      securityCard(sec),
+      form,
+      f.visitor || f.session ? h('div', { class: 'filters' }, f.visitor ? chip(['Only ', visitorLink(f.visitor)], 'visitor') : null, chip('Only one session', 'session')) : null,
+      h('article', { class: 'card panel' }, panelHead('▤', 'Events', h('span', { class: 'muted' }, `${range.label} · ${f.order === 'asc' ? 'oldest' : 'newest'} first`)),
+        list.empty ? h('div', { class: 'empty' }, 'No events match.') : list.box,
+        h('p', { class: 'note' }, 'Open an event for its detail, its session and its line in Blackbox. Sampled security events each stand for several; their counts are never compared with requests.')),
+    ];
+  }
+
+  // securityCard is sign-in decisions and sampled security actions, or why they aren't collected.
+  function securityCard(sec) {
+    const head = panelHead('⚠', 'Sign-ins and security');
+    if (!sec) return null;
+    if (sec.err) return h('article', { class: 'card panel' }, head, h('div', { class: 'empty' }, sec.err.message));
+    const env = sec.value, d = env.data;
+    const access = collected(env, 'cloudflare_access'), security = collected(env, 'cloudflare_security');
+    if (!access && !security) {
+      return h('article', { class: 'card panel' }, head, h('div', { class: 'all-clear off' }, h('i', { class: 'dot not_connected' }),
+        'Not collected: Tide\'s Cloudflare sources are off, so sign-in decisions and security actions are unknown here, not zero.'));
+    }
+    return h('article', { class: 'card panel' }, head, coverageBox(env, { what: 'Security' }),
+      h('div', { class: 'grid grid-1-1' },
+        h('div', null, h('div', { class: 'eyebrow' }, 'Access decisions'), !access ? offValue('Cloudflare Access') : d.auth_decisions.length
+          ? h('table', { class: 'table' }, h('thead', null, h('tr', null, h('th', null, 'Application'), h('th', { class: 'num' }, 'Allowed'), h('th', { class: 'num' }, 'Denied'))),
+            h('tbody', null, d.auth_decisions.map((a) => h('tr', null, h('td', null, a.host || a.app || 'unknown'), h('td', { class: 'num' }, fmtCount(a.allowed)),
+              h('td', { class: `num ${a.denied ? 'yellow' : ''}` }, fmtCount(a.denied))))))
+          : h('div', { class: 'muted' }, 'None in this range.')),
+        h('div', null, h('div', { class: 'eyebrow' }, 'Security actions (sampled)'), !security ? offValue('Cloudflare security events') : d.security_actions.length
+          ? h('table', { class: 'table' }, h('thead', null, h('tr', null, h('th', null, 'Action'), h('th', { class: 'num' }, 'Sampled'), h('th', { class: 'num', title: 'Sampled events times their sample interval, as Tide estimates' }, 'Estimated'))),
+            h('tbody', null, d.security_actions.map((a) => h('tr', null, h('td', null, a.action.replace(/_/g, ' '), a.source ? h('span', { class: 'muted' }, ` · ${a.source}`) : null),
+              h('td', { class: 'num' }, fmtCount(a.sampled_events)), h('td', { class: 'num' }, `≈ ${fmtCount(a.estimated_events)}`)))))
+          : h('div', { class: 'muted' }, 'None in this range.'))),
+      h('p', { class: 'note' }, `${fmtCount(d.events_with_visitor)} of these events have a visitor from a trusted address; ${fmtCount(d.events_without_visitor)} don't.`));
+  }
+
+  // ---------- Collection ----------
+
+  async function viewCollection({ get }) {
+    const [st, src, sto, health] = await Promise.all([
+      soft(get('status', {}, { noRange: true })), soft(get('sources', {}, { noRange: true })), soft(get('storage', {}, { noRange: true })), soft(get('health', {}, { noRange: true }))]);
+    const hp = health.value && health.value.health;
+    // Tide's health answers without its database, so it still says something when the rest can't.
+    const healthTile = statTile('Tide', 'server', hp ? h('span', { class: hp.ready ? 't-healthy' : 't-degraded' }, h('i', { class: `dot lg ${hp.ready ? 'healthy' : 'degraded'}` }), ' ', hp.ready ? 'Ready' : 'Not ready')
+      : h('span', { class: 't-down' }, 'Unreachable'), hp ? (hp.ready ? `Version ${hp.version}` : hp.reason || 'Not ready') : (health.value && health.value.detail) || (health.err && health.err.message) || '');
+    if (st.err) {
+      if (st.err.code === 'not_connected') throw st.err;
+      return [h('div', { class: 'grid grid-auto' }, healthTile), h('div', { class: 'error-box', role: 'alert' }, `Tide's status couldn't be read: ${st.err.message}`)];
+    }
+    V.setUpdated(st.value.generated_at);
+    const d = st.value.data;
+    const sources = src.value ? src.value.data : d.sources;
+    return [
+      h('div', { class: 'grid grid-kpis' },
+        healthTile,
+        statTile('Ingesting', 'pulse', d.ingesting ? 'Yes' : h('span', { class: 't-degraded' }, 'No'), d.lease_note || `Since ${fmtFull(d.started_at)}`),
+        statTile('Database', 'disk', fmtBytes(d.storage.database_bytes), `Warning level: ${d.storage.warning_level}`),
+        statTile('Gaps noted, 24 hours', 'alert', fmtCount(d.gaps_noted_24h), 'Known or possible loss'),
+        statTile('API answers', 'chart', fmtCount(d.api.requests), `${fmtCount(d.api.errors_5xx)} failed · ${fmtCount(d.api.throttled_429)} throttled`),
+        statTile('API time, p95', 'gauge', isNum(d.api.p95_ms) ? `${d.api.p95_ms.toFixed(1)} ms` : '—', isNum(d.api.p50_ms) ? `p50 ${d.api.p50_ms.toFixed(1)} ms` : 'No answers timed')),
+      h('article', { class: 'card panel', id: 'attention' }, panelHead('♧', 'Needs attention'),
+        d.attention.length ? d.attention.map((a) => h('div', { class: 'attn' }, h('i', { class: 'dot warn' }), h('div', { class: 'attn-body' }, h('div', { class: 'attn-title' }, a))))
+          : h('div', { class: 'all-clear' }, h('i', { class: 'dot healthy' }), 'Tide reports nothing needing attention.')),
+      h('article', { class: 'card panel' }, panelHead('◉', 'Sources'), sourcesTable(sources),
+        h('p', { class: 'note' }, `Durable counters run ${d.counter_semantics.durable}; runtime ones ${d.counter_semantics.runtime}. A source that is off is not collected: its counts are unknown, not zero.`)),
+      storageCard(sto),
+    ];
+  }
+
+  // sourcesTable is each source partition's state, lag and counters.
+  function sourcesTable(list) {
+    return h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
+      h('thead', null, h('tr', null, ['Source', 'State', 'Newest event', 'Lag', 'Last read', 'Received', 'Accepted', 'Ignored', 'Duplicates', 'Malformed', 'Suppressed']
+        .map((t, i) => h('th', { class: i >= 2 ? 'num' : '' }, t)))),
+      h('tbody', null, list.map((x) => {
+        const [sst, word] = SOURCE_STATE[x.state] || ['unknown', x.state];
+        const off = x.state === 'disabled';
+        const c = (v) => h('td', { class: 'num' }, off ? h('span', { class: 'muted' }, '—') : fmtCount(v));
+        return h('tr', null,
+          h('td', { class: 'name-cell' }, sourceName(x.source), h('div', { class: 'cov' }, `${x.partition} · ${x.capability.replace(/_/g, ' ')}`),
+            x.note ? h('div', { class: 'cov' }, x.note) : null, x.last_error ? h('div', { class: 'cov t-down' }, x.last_error) : null,
+            x.runtime && x.runtime.state === 'misconfigured' ? h('div', { class: 'cov t-degraded' }, 'Enabled in Tide\'s settings without its token') : null),
+          h('td', null, badge(sst, word), x.consecutive_failures ? h('div', { class: 'cov' }, plural(x.consecutive_failures, 'failure', 'failures'), ' in a row') : null),
+          h('td', { class: 'num', title: x.newest_event_at ? fmtFull(x.newest_event_at) : '' }, x.newest_event_at ? ago(x.newest_event_at) : '—'),
+          h('td', { class: 'num' }, isNum(x.lag_seconds) ? fmtSeconds(x.lag_seconds) : '—'),
+          h('td', { class: 'num', title: x.last_success_at ? fmtFull(x.last_success_at) : '' }, x.last_success_at ? ago(x.last_success_at) : (off ? 'off' : 'never')),
+          c(x.durable.received), c(x.durable.accepted), c(x.durable.ignored), c(x.durable.deduplicated), c(x.durable.malformed), c(x.durable.suppressed));
+      }))));
+  }
+
+  // storageCard is Tide's size against its thresholds, its growth and what takes the room.
+  function storageCard(sto) {
+    const head = panelHead('⛁', 'Storage');
+    if (sto.err) return h('article', { class: 'card panel' }, head, h('div', { class: 'empty' }, sto.err.message));
+    const d = sto.value.data;
+    const gb = 1024 ** 3;
+    const pct = d.urgent_gb ? d.database_bytes / (d.urgent_gb * gb) * 100 : null;
+    const cats = Object.entries(d.category_bytes).sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name: name.replace(/_/g, ' '), count }));
+    const samples = d.daily_samples.map((x) => ({ t: Date.parse(x.day), v: x.database_bytes }));
+    return h('article', { class: 'card panel grid' }, head,
+      h('div', { class: 'grid grid-1-1' },
+        h('div', null,
+          h('div', { class: 'bar-row' }, h('span', { class: 'bar-label' }, 'Database'), h('span', { class: 'bar-pct' }, fmtBytes(d.database_bytes)),
+            h('div', { class: 'bar-track', title: `Warning at ${d.warn_gb} GB, urgent at ${d.urgent_gb} GB` },
+              h('div', { class: `bar-fill ${d.warning_level === 'urgent' ? 'bad' : d.warning_level === 'warning' ? 'warn' : ''}`, style: { width: `${Math.min(100, pct || 0)}%` } })),
+            h('span', { class: 'bar-value' }, `of ${d.urgent_gb} GB`)),
+          kv('Warning level', d.warning_level === 'none' ? 'None' : h('span', { class: 't-degraded' }, d.warning_level)),
+          kv('Thresholds', `${d.warn_gb} GB warning, ${d.urgent_gb} GB urgent`),
+          kv('Growth', isNum(d.growth_bytes_per_day) ? `${fmtBytes(d.growth_bytes_per_day)} a day, ${fmtBytes(d.growth_bytes_per_30_days)} in 30 days` : 'Not known yet'),
+          kv('Warning reached in', isNum(d.projected_days_to_warn) ? `about ${fmtCount(Math.round(d.projected_days_to_warn))} days` : 'Not known yet'),
+          kv('Oldest event', d.oldest_event ? fmtFull(d.oldest_event) : '—'),
+          kv('Last warned', d.last_warned_at ? fmtFull(d.last_warned_at) : 'Never'),
+          h('ul', { class: 'notes' }, d.notes.map((n) => h('li', null, n)))),
+        h('div', null, h('div', { class: 'eyebrow' }, 'By kind of data'), bars(cats, { fmt: fmtBytes, max: 10 }),
+          d.categories_sampled_at ? h('div', { class: 'muted small' }, `Measured ${ago(d.categories_sampled_at)}`) : null)),
+      samples.length > 1 ? [h('div', { class: 'eyebrow' }, 'Size, each day'),
+        lineChart({ height: 140, series: [{ name: 'Database', color: '#20d58a', points: samples }], yMax: niceMax(Math.max(...samples.map((p) => p.v)) * 1.1),
+          axis: fmtBytes, tipFmt: fmtBytes, label: 'Tide\'s database size each day' })] : null);
+  }
+})();

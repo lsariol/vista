@@ -15,9 +15,11 @@ Vista is a private, read-only dashboard for Spark, the server Mobasity's project
 - See error counts per project, repeated errors grouped together, and the newest error lines.
 - Search the logs every container wrote, see warnings and errors charted over the range, open a line's fields, and read the lines around it. Press / to search from any page.
 - Review availability, every incident in the last 30 days with when it began and ended and, for slow outside checks, where the slowest answer's time went, and the days each project was down or degraded.
+- Follow visitors across the projects in the Analytics pages: requests, page views, visitors and sessions over time with the previous period for comparison, each session's path through the pages and its events in order, where visitors came from and how they move between projects, events and sign-in decisions with filters, and how complete and fresh the collected data is. Each project's panel shows its visitors for the chosen range.
+- Open any visitor from a list or session to see the addresses they were seen from, when, on which projects, and their sessions. Addresses appear only there, never in a list, chart or link.
 - See where each piece of information comes from, its version and how fresh it is. Pages refresh every 30 seconds, but never while you're typing or reading something you opened. A source that can't be read is shown as unknown, never as zero or healthy.
 
-Vista collects and judges nothing itself: it shows what other services report. It reads [Sonar](https://github.com/lsariol/sonar) for states, uptime, the server, containers and the apps' reports, [Blackbox](https://github.com/lsariol/blackbox) for logs and error counts, and [Lighthouse](https://github.com/lsariol/lighthouse) for deploys and releases, through their read-only APIs, and only while a page is open. Without Lighthouse, it shows the container swaps Sonar saw instead. It has no controls: it can't deploy, restart, change settings or read secrets.
+Vista collects and judges nothing itself: it shows what other services report. It reads [Sonar](https://github.com/lsariol/sonar) for states, uptime, the server, containers and the apps' reports, [Blackbox](https://github.com/lsariol/blackbox) for logs and error counts, [Lighthouse](https://github.com/lsariol/lighthouse) for deploys and releases, and [Tide](https://github.com/lsariol/tide) for visitors and traffic, through their read-only APIs, and only while a page is open. Without Lighthouse, it shows the container swaps Sonar saw instead; without Tide, the Analytics pages say it isn't connected. Data Tide doesn't collect, or didn't observe, is shown as not collected or unknown, never as zero. It has no controls: it can't deploy, restart, change settings or read secrets.
 
 ## Requirements
 
@@ -26,7 +28,7 @@ Vista collects and judges nothing itself: it shows what other services report. I
 
 ## Getting started
 
-Vista needs data to show. For a local run, `scripts/devsources` stands in for Sonar, Blackbox and Lighthouse with made-up data. Start it in one terminal:
+Vista needs data to show. For a local run, `scripts/devsources` stands in for Sonar, Blackbox and Lighthouse on port 2599, and for Tide on port 2598, with made-up data. Start it in one terminal:
 
 ```bash
 go run ./scripts/devsources
@@ -39,12 +41,15 @@ APP_ENV=dev \
 VISTA_SONAR_URL=http://localhost:2599 VISTA_SONAR_TOKEN=dev \
 VISTA_BLACKBOX_URL=http://localhost:2599 VISTA_BLACKBOX_TOKEN=dev \
 VISTA_LIGHTHOUSE_URL=http://localhost:2599 VISTA_LIGHTHOUSE_TOKEN=dev \
+VISTA_TIDE_URL=http://localhost:2598 VISTA_TIDE_TOKEN=dev \
 go run ./cmd/vista serve
 ```
 
+To see how Vista shows Tide in trouble, start the stand-in with `DEVSOURCES_TIDE` set to `partial` (a failing feed and a gap), `cloudflare` (Cloudflare's sources on, with sampled security events), `down` or `hold`.
+
 Open <http://localhost:3010>. `go run ./cmd/vista health` exits 0 while it's up, and `go run ./cmd/vista help` lists the other commands.
 
-With `APP_ENV=dev` and no Cloudflare Access settings, Vista lets every request through and logs a warning. With `APP_ENV=prod` it refuses to start without them.
+With `APP_ENV=dev` and no Cloudflare Access settings, Vista lets every request through and logs a warning. With `APP_ENV=prod` it refuses to start without them. Without Access, Vista reads Tide only on the local machine (`localhost` or a loopback address), since Tide shows visitors' addresses.
 
 ## Configuration
 
@@ -64,12 +69,39 @@ Everything is read from the environment.
 | `VISTA_BLACKBOX_TOKEN` | | Vista's bearer token for Blackbox |
 | `VISTA_LIGHTHOUSE_URL` | | Lighthouse's read-only API, such as `http://lighthouse-api:4000` |
 | `VISTA_LIGHTHOUSE_TOKEN` | | Vista's bearer token for Lighthouse |
+| `VISTA_TIDE_URL` | | Tide's API, such as `http://tide:4040` |
+| `VISTA_TIDE_TOKEN` | | Vista's bearer token for Tide, with the `analytics:read`, `visitor:detail` and `status:read` scopes |
 
 A source without its address and token is shown as not connected; Vista still starts.
 
 ### Signing in
 
 Vista is meant to sit behind [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/self-hosted-public-app/). Access signs the visitor in and forwards each request with a signed token. Vista checks that token's signature against the team's published keys, its issuer, its audience tag and its expiry on every request except `/healthz`, so a request that reaches it any other way is refused.
+
+The Analytics pages show visitors' addresses, so the Access policy in front of Vista should admit administrators only. The browser never talks to Tide: Vista asks Tide for each view, sends only the parameters that view takes after checking them, and answers with `Cache-Control: no-store`.
+
+### Analytics API
+
+The pages read Tide through Vista's own read-only API. Each route takes the same query parameters as the Tide route it reads, checked before Tide is asked, and answers with Tide's envelope unchanged: `data`, `range`, `coverage` and `generated_at`.
+
+| Vista | Tide | Parameters |
+|---|---|---|
+| `GET /api/v1/analytics/overview` | `/v1/overview` | `from`, `to`, `project`, `service`, `host`, `source`, `event`, `action`, `bucket` |
+| `GET /api/v1/analytics/traffic` | `/v1/traffic` | the same as overview |
+| `GET /api/v1/analytics/projects` | `/v1/projects` | `from`, `to` |
+| `GET /api/v1/analytics/projects/{id}` | `/v1/projects/{id}` | `from`, `to`, `bucket` |
+| `GET /api/v1/analytics/visitors` | `/v1/visitors` | overview's, plus `limit`, `cursor` |
+| `GET /api/v1/analytics/visitors/{id}` | `/v1/visitors/{id}` | none; the only answer with addresses |
+| `GET /api/v1/analytics/sessions` | `/v1/sessions` | `from`, `to`, `project`, `visitor`, `limit`, `cursor` |
+| `GET /api/v1/analytics/sessions/{id}` | `/v1/sessions/{id}` | none |
+| `GET /api/v1/analytics/events` | `/v1/events` | overview's, plus `limit`, `cursor`, `order`, `kind`, `visitor`, `session` |
+| `GET /api/v1/analytics/referrals` | `/v1/referrals` | `from`, `to`, `project`, `host` |
+| `GET /api/v1/analytics/transitions` | `/v1/transitions` | `from`, `to`, `project` |
+| `GET /api/v1/analytics/security` | `/v1/security` | `from`, `to`, `project`, `host` |
+| `GET /api/v1/analytics/status`, `sources`, `storage` | `/v1/status`, `/v1/sources`, `/v1/storage` | none |
+| `GET /api/v1/analytics/health` | `/healthz`, `/readyz` | none |
+
+`from` and `to` are RFC 3339 times at most 366 days apart; `bucket=hour` covers at most 31 days. Errors are `{"error": "...", "code": "..."}`: `400` for a parameter Vista refuses, `404` when Tide has no such project, visitor or session, `503` with code `not_connected` when Tide isn't set up, `503` with `Retry-After` when Tide is busy or unavailable, and `502` when it can't be reached. A session's ID can change when a late event arrives: the page then looks for the visitor's session that covers the same time.
 
 ## Development
 
@@ -85,14 +117,14 @@ The dashboard is plain HTML, CSS and JavaScript in `internal/web/static`, built 
 | `cmd/vista` | The binary: `serve`, `health`, `version`, `help` |
 | `internal/access` | The Cloudflare Access check |
 | `internal/config` | Settings, read once and checked |
-| `internal/source` | Sonar, Blackbox and Lighthouse clients, and the cache that keeps a source's last answer |
+| `internal/source` | Sonar, Blackbox, Lighthouse and Tide clients, and the cache that keeps a source's last answer |
 | `internal/dashboard` | The sources' answers arranged for each page |
 | `internal/web` | The HTTP server, Vista's JSON API and the pages |
 | `scripts/devsources` | Made-up sources for local runs |
 
 ## Deployment
 
-`docker-compose.yml` is written for [Lighthouse](https://github.com/lsariol/lighthouse), which deploys each version tag. It expects an external Docker network named `spark`, on which Sonar, Blackbox and Lighthouse answer, and reads its tokens and Access settings from the environment. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+`docker-compose.yml` is written for [Lighthouse](https://github.com/lsariol/lighthouse), which deploys each version tag. It expects an external Docker network named `spark`, on which Sonar, Blackbox, Lighthouse and Tide answer, and reads its tokens and Access settings from the environment. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

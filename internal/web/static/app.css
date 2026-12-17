@@ -445,3 +445,87 @@ a:hover { text-decoration: underline; }
 @media (max-width: 1400px) {
   .table.containers th:nth-child(4), .table.containers td:nth-child(4) { display: none; }
 }
+
+/* Analytics */
+.grid-auto { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.a-toolbar { margin-bottom: 12px; }
+.a-toolbar .filters { align-items: center; margin: 10px 0 0; }
+.tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--stroke); }
+.tabs a { padding: 8px 12px; border-bottom: 2px solid transparent; color: var(--muted); font-weight: 550; white-space: nowrap; }
+.tabs a:hover { color: var(--text); text-decoration: none; }
+.tabs a[aria-current="page"] { border-bottom-color: var(--blue); color: var(--text); }
+.range-dates { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.form-msg { font-size: 11.5px; }
+.check { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); cursor: pointer; }
+.chip.tiny { margin-left: 6px; padding: 1px 6px; font-size: 10px; vertical-align: 1px; }
+.chip-x { margin-left: 2px; color: inherit; font-size: 14px; line-height: 1; }
+.chip-x:hover { text-decoration: none; color: #fff; }
+.kv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); column-gap: 18px; }
+.coverage { margin-bottom: 12px; padding: 9px 12px; border: 1px solid var(--stroke); border-left-width: 4px; border-radius: 8px; background: var(--card); font-size: 12px; }
+.coverage .chips { margin-top: 8px; }
+.coverage .notes { margin-top: 6px; }
+.coverage-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.cov-healthy { border-left-color: var(--green); }
+.cov-degraded, .cov-stale { border-left-color: var(--yellow); }
+.cov-updating { border-left-color: var(--blue); }
+.cov-unknown, .cov-not_connected { border-left-color: var(--grey); }
+.gap-list { margin-top: 6px; }
+.gap { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; color: var(--text-2); }
+.banner.info { border-color: #24476b; border-left-color: var(--blue); background: #0c1d31; }
+.banner.info .banner-ico { color: var(--blue); }
+.chart .shade { fill: rgba(131, 151, 176, .13); }
+.chart .shade.gap { fill: rgba(255, 190, 69, .16); }
+.legend i.dashed { width: 14px; height: 0; border-top: 2px dashed; border-radius: 0; vertical-align: 2px; background: none; }
+.legend i.shade-key { background: rgba(131, 151, 176, .35); }
+.legend i.shade-key.gap { background: rgba(255, 190, 69, .4); }
+.legend i.line-key { width: 16px; height: 0; border-top: 2px solid #9fc6ea; border-radius: 0; vertical-align: 2px; }
+.legend i.line-key.dashed { border-top-style: dashed; border-color: #9fc6ea; }
+.legend i.obs-key { background: var(--blue); }
+.legend i.inf-key { background: repeating-linear-gradient(45deg, rgba(159, 198, 234, .65) 0 2px, transparent 2px 5px); border: 1px solid rgba(159, 198, 234, .5); }
+.flow-list { display: grid; gap: 8px; }
+.flow-row { display: grid; grid-template-columns: minmax(120px, 42%) minmax(40px, 1fr) minmax(40px, auto); gap: 10px; align-items: center; font-size: 12.5px; }
+.flow-names { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow-bar { display: flex; height: 12px; border-radius: 3px; background: #1d3149; overflow: hidden; }
+.flow-bar .obs { background: var(--blue); }
+.flow-bar .inf { background: repeating-linear-gradient(45deg, rgba(159, 198, 234, .65) 0 2px, transparent 2px 5px); }
+.flows-wrap, .journey-wrap { overflow-x: auto; }
+.flows { display: block; width: 100%; max-width: 860px; min-width: 560px; height: auto; margin: 0 auto; }
+.journey { display: block; width: 100%; max-width: 900px; height: auto; min-width: 420px; }
+.timeline { border: 1px solid #21364f; border-radius: 6px; background: #06101c; }
+.ev { border-bottom: 1px solid #0f2031; }
+.ev:last-child { border-bottom: 0; }
+.ev-line { display: grid; grid-template-columns: 112px 76px minmax(0, 1fr) 40px minmax(90px, 160px); gap: 10px; align-items: center; width: 100%; padding: 6px 10px; border: 0; background: none; color: #c3d4e6; text-align: left; font: inherit; }
+.ev-line:hover { background: #0d1d2f; }
+.ev-line[aria-expanded="true"] { background: #12304d; }
+.ev-time { color: var(--muted); font-family: var(--mono); font-size: 11px; white-space: nowrap; }
+.ev-what { min-width: 0; overflow-wrap: anywhere; }
+.ev-status { font-family: var(--mono); font-size: 11.5px; text-align: right; }
+.ev-where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; text-align: right; }
+.ev-more { padding: 8px 14px 12px; background: #0a1828; }
+.ev-more pre { max-height: 260px; margin: 8px 0 0; padding: 8px; overflow: auto; border-radius: 5px; background: #06101c; color: #afc8de; font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.group-items { padding: 0 0 0 18px; }
+.group-items .ev-line { grid-template-columns: 94px 76px minmax(0, 1fr) 40px minmax(90px, 160px); }
+.kind.k-http { background: #10263f; color: #9dd1fa; }
+.kind.k-auth { background: #2a1d47; color: #c9a7ff; }
+.kind.k-security { background: #3a2c10; color: var(--yellow); }
+.kind.k-custom { background: #0f3a2c; color: var(--green); }
+.visitor-link { font-family: var(--mono); font-size: 12px; }
+.visitor-title { margin: 2px 0 0; font-family: var(--mono); font-size: 20px; }
+.visitor-head .banner { margin: 4px 0 12px; }
+.table td.ip { color: var(--text); font-size: 13px; user-select: all; }
+.table.compare th[scope="row"] { background: none; color: var(--text-2); }
+.pager { display: flex; justify-content: center; padding: 10px 0 2px; }
+@media (max-width: 900px) {
+  .ev-line, .group-items .ev-line { grid-template-columns: 1fr auto; gap: 3px 8px; }
+  .ev-what { grid-column: 1 / -1; }
+  .ev-where { text-align: left; }
+  .flow-row { grid-template-columns: 1fr minmax(40px, auto); }
+  .flow-bar { grid-column: 1 / -1; grid-row: 2; }
+}
+.kpi .big > .muted { font-size: 17px; font-weight: 600; }
+.ev .count-pill { background: #1d3149; color: var(--text-2); }
+.all-clear.off { color: var(--text-2); }
+@media (max-width: 560px) {
+  .tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .a-toolbar .filters .select { flex: 1 1 140px; }
+}

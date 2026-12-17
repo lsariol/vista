@@ -50,6 +50,7 @@ func New(src *source.Set, log *slog.Logger, version string) http.Handler {
 	mux.HandleFunc("GET /api/v1/deployments/{id}", s.deployment)
 	mux.HandleFunc("GET /api/v1/projects/{name}/releases", s.releases)
 	mux.HandleFunc("GET /api/v1/projects/{name}/usage", s.usage)
+	s.routeAnalytics(mux)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, http.StatusNotFound, "No such API path.")
 	})
@@ -221,6 +222,10 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			}
 			note(st)
 		},
+		func() {
+			_, _, st := s.src.TideStatus.Get(ctx)
+			note(st)
+		},
 	)
 	in.SourceStates = orderSources(append(states, appsStatus(in.Apps)))
 	s.writeJSON(w, r, http.StatusOK, dashboard.BuildOverview(in))
@@ -245,7 +250,7 @@ func appsStatus(apps *source.SonarApps) source.Status {
 }
 
 // sourceOrder is the order sources are listed in.
-var sourceOrder = map[string]int{"sonar": 0, "blackbox": 1, "lighthouse": 2, "apps": 3}
+var sourceOrder = map[string]int{"sonar": 0, "blackbox": 1, "lighthouse": 2, "tide": 3, "apps": 4}
 
 // orderSources puts the sources in sourceOrder.
 func orderSources(states []source.Status) []source.Status {

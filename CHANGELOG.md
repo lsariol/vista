@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.3.0 (2026-12-16)
+
+Vista shows visitors and traffic across the projects, read from Tide.
+
+### Added
+
+- An Analytics section with seven views: an overview of requests, page views, visitors and sessions with the top projects, referrers and failures; journeys, each session's path through the pages and its events in order; the audience and its coarse client details; each project's traffic, with another project or the previous period to compare; acquisition, with landing pages, referrers and how visitors move between projects; events and sign-in decisions with filters; and how complete and fresh Tide's data is.
+- Every visitor label links to that visitor's page, with the addresses they were seen from, when, on which projects, and their recent sessions. Addresses appear nowhere else.
+- Ranges of the last 24 hours to 12 months, or chosen dates. Time Tide didn't observe and its known gaps are shaded on the charts, and data it doesn't collect, such as Cloudflare's while that feed is off, is shown as not collected rather than zero.
+- A link to a session whose ID changed after a late event opens the session that now covers the same time.
+- Each project's panel shows its visitors for the chosen range, or says the project isn't counted.
+- `VISTA_TIDE_URL` and `VISTA_TIDE_TOKEN` connect Tide. Without them, everything else works as before.
+
+### Fixed
+
+- A project's panel no longer shows the word "null" when the project has nothing wrong.
+
 ## v0.2.0 (2026-12-03)
 
 Vista is easier to work in: it keeps what you're doing through refreshes, opens each project with what's wrong, and sorts, filters and links everything.

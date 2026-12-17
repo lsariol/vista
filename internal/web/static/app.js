@@ -178,16 +178,22 @@
   // ---------- API ----------
 
   // api reads Vista's JSON API, throwing its error message on failure.
-  async function api(path) {
+  async function api(path, { signal } = {}) {
     let res;
     try {
-      res = await fetch(path, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
-    } catch {
+      res = await fetch(path, { headers: { Accept: 'application/json' }, credentials: 'same-origin', signal });
+    } catch (err) {
+      if (err && err.name === 'AbortError') throw err;
       throw new Error('Vista can\'t be reached. If your sign-in has expired, reload the page.');
     }
     let body = null;
     try { body = await res.json(); } catch { /* not JSON */ }
-    if (!res.ok) throw new Error(body && body.error ? body.error : `Vista answered ${res.status}.`);
+    if (!res.ok) {
+      const e = new Error(body && body.error ? body.error : `Vista answered ${res.status}.`);
+      e.status = res.status;
+      e.code = body && body.code;
+      throw e;
+    }
     if (body === null) throw new Error('Vista sent an unreadable answer. If your sign-in has expired, reload the page.');
     return body;
   }
@@ -226,7 +232,7 @@
     const [path, qs = ''] = raw.split('?');
     const parts = path.split('/').filter(Boolean).map((p) => { try { return decodeURIComponent(p); } catch { return p; } });
     const page = PAGES.find((p) => p.id === parts[0]) || PAGES[0];
-    return { page, arg: parts[1] || '', params: new URLSearchParams(qs) };
+    return { page, arg: parts[1] || '', rest: parts.slice(1), params: new URLSearchParams(qs) };
   }
   // hashFor is the address of a page with parameters.
   const hashFor = (page, params) => {
@@ -244,8 +250,12 @@
 
   // route draws the page the address names, keeping the old page if a refresh fails.
   async function route({ quiet = false } = {}) {
-    const { page, arg, params } = parseHash();
+    const { page, arg, rest, params } = parseHash();
     const token = ++state.token;
+    // A newer navigation or refresh cancels the reads of the one before.
+    if (state.abort) state.abort.abort();
+    const abort = new AbortController();
+    state.abort = abort;
     document.querySelectorAll('#nav a').forEach((a) => {
       if (a.dataset.page === page.id) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
@@ -254,6 +264,7 @@
     // Activity and Logs keep their own range; on the other pages a linked range becomes state.range.
     if (linkedRange && page.id !== 'activity' && page.id !== 'logs') state.range = linkedRange;
     $('#range').value = linkedRange || state.range;
+    $('#range').hidden = !!page.ownRange;
     state.pageTitle = page.id === 'overview' ? 'Vista' : `${page.label} · Vista`;
     setTitle();
     const target = $('#page');
@@ -261,9 +272,10 @@
     $('#refresh').classList.add('busy');
     let nodes;
     try {
-      nodes = await page.render({ params, arg, page });
+      nodes = await page.render({ params, arg, rest, page, signal: abort.signal, quiet });
       if (token === state.token) setRefreshError(null);
     } catch (err) {
+      if (err && err.name === 'AbortError') return; // a newer navigation took over
       // A refresh that fails keeps the page it has, and says so.
       if (quiet && token === state.token && target.querySelector('.heading')) {
         $('#refresh').classList.remove('busy');
@@ -276,11 +288,27 @@
     $('#refresh').classList.remove('busy');
     state.routedAt = Date.now();
     const y = window.scrollY;
+    const focused = quiet ? focusKey(document.activeElement) : null;
     target.replaceChildren(...[nodes].flat(Infinity).filter(Boolean));
-    if (quiet) window.scrollTo(0, y);
+    if (quiet) {
+      window.scrollTo(0, y);
+      if (focused) refocus(focused);
+    }
     const open = params.get('project') || (page.id === 'projects' ? arg : '');
     if (open) openProject(open, { fromRoute: true });
     else if (!quiet) closeDrawer(false);
+  }
+
+  // focusKey identifies the focused control on the page, so a refresh can focus its replacement.
+  function focusKey(el) {
+    if (!el || el === document.body || !$('#page').contains(el)) return null;
+    return { tag: el.tagName, key: el.dataset.fk || el.getAttribute('href') || el.textContent.trim().slice(0, 80) };
+  }
+  // refocus focuses the control a refresh replaced, if it's still there.
+  function refocus({ tag, key }) {
+    for (const el of $('#page').querySelectorAll(tag)) {
+      if ((el.dataset.fk || el.getAttribute('href') || el.textContent.trim().slice(0, 80)) === key) { el.focus({ preventScroll: true }); return; }
+    }
   }
 
   // setTitle puts the problem count and page name in the tab.
@@ -305,7 +333,7 @@
     const page = $('#page');
     const a = document.activeElement;
     if (a && page.contains(a) && a.matches('input, select, textarea')) return true;
-    if (page.querySelector('.log-more:not([hidden]), .steps:not([hidden])')) return true;
+    if (page.querySelector('.log-more:not([hidden]), .steps:not([hidden]), .ev-more:not([hidden]), .paged')) return true;
     const sel = window.getSelection();
     return !!(sel && !sel.isCollapsed && page.contains(sel.anchorNode));
   }
@@ -470,7 +498,7 @@
   }
 
   // drawChart draws a time chart's grid, lines, deploy markers and tooltip at width W.
-  function drawChart(wrap, W, { height = 190, from, to, series, markers = [], label, yMax = 100,
+  function drawChart(wrap, W, { height = 190, from, to, series, markers = [], shades = [], label, yMax = 100,
     axis = (v) => `${Math.round(v)}%`, tipFmt = (v) => fmtPct(v, 1) }) {
     const H = height, pad = { l: 52, r: 10, t: 10, b: 22 };
     const x0 = pad.l, x1 = W - pad.r, y0 = pad.t, y1 = H - pad.b;
@@ -492,6 +520,12 @@
       const anchor = i === 0 ? 'start' : i === ticks ? 'end' : 'middle';
       svg.append(s('text', { x: X(t), y: H - 5, 'text-anchor': anchor }, tickLabel(t, span)));
     }
+    // Shaded spans: gaps and times nothing was observed.
+    for (const sh of shades) {
+      const a = Math.max(sh.from, tMin), b = Math.min(sh.to, tMax);
+      if (b <= a) continue;
+      svg.append(s('rect', { class: `shade ${sh.kind || ''}`, x: X(a), y: y0, width: Math.max(1.5, X(b) - X(a)), height: y1 - y0 }, s('title', null, sh.label)));
+    }
     for (const m of markers) {
       if (m.t < tMin || m.t > tMax) continue;
       svg.append(s('line', { x1: X(m.t), x2: X(m.t), y1: y0, y2: y1, stroke: m.color, 'stroke-width': 1.2, 'stroke-dasharray': '3 3', opacity: 0.8 },
@@ -508,7 +542,7 @@
           svg.append(s('circle', { cx: X(seg[0].t), cy: Y(seg[0].v), r: 1.8, fill: se.color }));
         } else {
           const d = seg.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p.v).toFixed(1)}`).join(' ');
-          svg.append(s('path', { d, fill: 'none', stroke: se.color, 'stroke-width': 1.7, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+          svg.append(s('path', { d, fill: 'none', stroke: se.color, 'stroke-width': 1.7, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'stroke-dasharray': se.dash ? '5 4' : null }));
         }
       }
     }
@@ -536,6 +570,7 @@
       }
       const near = markers.filter((m) => Math.abs(X(m.t) - px) < 6);
       for (const m of near) rows.push(h('div', { style: { color: m.color } }, m.label));
+      for (const sh of shades) if (base[best].t >= sh.from && base[best].t < sh.to) rows.push(h('div', { class: 'muted' }, sh.label));
       tip.replaceChildren(...rows);
       tip.hidden = false;
       const left = Math.min(Math.max(px + 12, 0), W - 190);
@@ -1208,10 +1243,13 @@
     const errorsHost = h('div', null, h('div', { class: 'loading' }, 'Loading errors…'));
     const usageHost = h('div', null, h('div', { class: 'loading' }, 'Loading…'));
     const releasesHost = h('div', { class: 'section' });
+    const visitsHost = h('div', null, h('div', { class: 'loading' }, 'Loading…'));
     const days = p.days.filter((d) => d.state !== 'no_data');
     const downDays = p.days.filter((d) => d.down_minutes > 0).length;
     const range = rangeLabel(state.range).toLowerCase();
-    content.replaceChildren(
+    // add skips sections that have nothing to show; replaceChildren would print "null".
+    content.replaceChildren();
+    add(content, [
       h('div', { class: 'card summary' },
         h('div', { class: 'list-row' },
           h('div', null, projectBadge(p),
@@ -1262,8 +1300,10 @@
         h('div', { class: 'eyebrow section-gap' }, 'Newest error lines, 24 hours'),
         errorsHost),
       appSection(p),
+      section(`Visitors, ${range}`, visitsHost),
       h('p', { class: 'note' }, 'Read-only. Events close together are leads to investigate, not proof of cause.'),
-    );
+    ]);
+    loadVisits(name, visitsHost);
     loadReleases(name, releasesHost);
     loadUsage(name, usageHost);
     try {
@@ -1382,6 +1422,27 @@
         h('div', { class: 'legend' }, cpu.map((x) => h('span', null, h('i', { style: { background: x.color } }), x.name)))));
     } catch (err) {
       host.replaceChildren(h('div', { class: 'card muted' }, err.message));
+    }
+  }
+
+  // loadVisits puts Tide's counts for a project over the range into host.
+  async function loadVisits(name, host) {
+    const to = new Date(Math.ceil(Date.now() / 60000) * 60000), from = new Date(to - rangeMs(state.range));
+    const qs = new URLSearchParams({ from: from.toISOString().replace('.000Z', 'Z'), to: to.toISOString().replace('.000Z', 'Z') });
+    const link = `#/analytics/projects/${encodeURIComponent(name)}`;
+    try {
+      const env = await api(`/api/v1/analytics/projects/${encodeURIComponent(name)}?${qs}`);
+      const st = env.data.stats;
+      host.replaceChildren(h('div', { class: 'card' },
+        kv('Requests', fmtCount(st.requests)), kv('Page views', fmtCount(st.page_views)), kv('Visitors', fmtCount(st.visitors)),
+        kv('Sessions started', fmtCount(st.sessions_started)), kv('Server errors', h('span', { class: st.responses_5xx ? 'red' : '' }, fmtCount(st.responses_5xx))),
+        env.coverage.state !== 'complete_within_observed_scope' ? kv('Coverage', h('span', { class: 't-degraded' }, env.coverage.state.replace(/_/g, ' '))) : null,
+        h('div', { class: 'quick-links' }, h('a', { class: 'btn', href: link }, icon('chart', 15), 'Analytics'),
+          h('a', { class: 'btn', href: `#/analytics/journeys?project=${encodeURIComponent(name)}` }, icon('pulse', 15), 'Journeys'))));
+    } catch (err) {
+      const text = err.status === 404 ? `Not instrumented: Tide doesn't count ${name}. A site is counted once it logs its requests through blackboxlog.`
+        : err.code === 'not_connected' ? 'Tide isn\'t connected, so visitors aren\'t shown.' : err.message;
+      host.replaceChildren(h('div', { class: 'card muted' }, text));
     }
   }
 
@@ -1785,6 +1846,8 @@
       + 'every container with its use and restarts; outside checks; sparkdb\'s connections and sizes; disk use per project; and traffic per site from Cloudflare.' },
     blackbox: { gives: 'Log search, the lines around a line, error counts per project, repeated errors, log sources, gaps and collection health.' },
     lighthouse: { gives: 'Deploy records with their steps, rollbacks, releases, and each project\'s deploy state.' },
+    tide: { gives: 'Visitors, sessions, journeys, referrers, cross-project moves and request statistics for the sites that log their requests, '
+      + 'with how complete each answer is. The Analytics pages read it.', link: '#/analytics/collection' },
     apps: { gives: 'Counters and checks each application reports, such as games played or commands run, collected by Sonar.' },
   };
 
@@ -1810,6 +1873,7 @@
             h('strong', null, x.name),
             h('small', null, info.gives || ''),
             extra[x.id] ? extra[x.id]() : null,
+            info.link && x.state !== 'not_connected' ? h('small', null, h('a', { href: info.link }, 'Collection and storage')) : null,
             x.detail ? h('small', { class: x.state === 'ok' ? '' : `t-${x.state}` }, x.detail) : null,
             x.last_ok || x.checked_at ? h('small', null,
               x.checked_at ? `Checked ${ago(x.checked_at)}` : '', x.last_ok ? ` · last answer ${ago(x.last_ok)}` : ' · no answer yet') : null),
@@ -1861,6 +1925,7 @@
     window.addEventListener('hashchange', () => route());
     setInterval(() => {
       if (document.visibilityState !== 'visible' || !$('#drawerBackdrop').hidden || userBusy()) return;
+      if ($('#refresh').classList.contains('busy')) return; // the last refresh is still loading
       if (parseHash().page.auto) route({ quiet: true });
     }, 30000);
     fetch('/healthz').then((r) => r.json()).then((b) => { $('#version').textContent = `Version ${b.version}`; }).catch(() => {});
@@ -1870,5 +1935,19 @@
     countOnly();
     setInterval(countOnly, 60000);
   }
-  start();
+  // ---------- Other scripts' pages ----------
+
+  // registerPage adds a page from another script, after the page named by after.
+  function registerPage(p) {
+    const i = PAGES.findIndex((x) => x.id === p.after);
+    PAGES.splice(i < 0 ? PAGES.length : i + 1, 0, p);
+  }
+  // The helpers other scripts build their pages with.
+  window.VistaUI = Object.freeze({
+    h, s, add, icon, iconFor, api, badge, kv, section, panelHead, heading, tile, lineChart, sparkArea, niceMax, segments,
+    sortRows, sortHeader, hashFor, parseHash, setUpdated, openProject, registerPage, plural, ago, fmtTime, fmtFull, fmtCount,
+    fmtBytes, fmtSeconds, fmtDuration, fmtPct, isNum, COLORS, LABEL, state, store,
+  });
+  // Deferred scripts run before DOMContentLoaded, so every page is registered by then.
+  document.addEventListener('DOMContentLoaded', start);
 })();
