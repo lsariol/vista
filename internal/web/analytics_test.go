@@ -49,6 +49,7 @@ var tidePaths = map[string]string{
 	"/v1/sessions/c027a892971bf869a36b3316ce5c3516": "session", "/v1/events": "events-page-1", "/v1/referrals": "referrals",
 	"/v1/transitions": "transitions", "/v1/security": "security", "/v1/sources": "sources", "/v1/storage": "storage",
 	"/v1/status": "status", "/healthz": "healthz", "/readyz": "readyz-not-ready",
+	"/v1/agents": "agents", "/v1/agents/gptbot": "agent", "/v1/catalog": "catalog",
 }
 
 func newTideHandler(t *testing.T) (http.Handler, *tideStandIn) {
@@ -132,20 +133,23 @@ func TestAnalyticsReadsTide(t *testing.T) {
 	h, st := newTideHandler(t)
 	for path, want := range map[string]string{
 		"/api/v1/analytics/overview?from=2026-03-02T00:00:00Z&to=2026-03-03T00:00:00Z&bucket=hour": `"state":"partial"`,
-		"/api/v1/analytics/traffic":                                           `"edge_and_origin":1`,
-		"/api/v1/analytics/projects":                                          `"example-web"`,
-		"/api/v1/analytics/projects/personal-site":                            `"custom_events":[]`,
-		"/api/v1/analytics/visitors?limit=50":                                 `"label":"Visitor #307E…"`,
-		"/api/v1/analytics/visitors/307e7f1b1c824354f6883bd4bb2feded":         `"ip":"203.0.113.7"`,
-		"/api/v1/analytics/sessions?visitor=307e7f1b1c824354f6883bd4bb2feded": `"returning":true`,
-		"/api/v1/analytics/sessions/c027a892971bf869a36b3316ce5c3516":         `"evidence":"observed_referrer"`,
-		"/api/v1/analytics/events?kind=http&order=asc":                        `"next_cursor":"c1.`,
-		"/api/v1/analytics/referrals":                                         `"direct_or_unknown_sessions":3`,
-		"/api/v1/analytics/transitions":                                       `"visitor_overlap"`,
-		"/api/v1/analytics/security":                                          `"estimated_events":10`,
-		"/api/v1/analytics/sources":                                           `"partition":"feed"`,
-		"/api/v1/analytics/storage":                                           `"warn_gb":4`,
-		"/api/v1/analytics/status":                                            `"ingesting":true`,
+		"/api/v1/analytics/traffic?traffic=automated&verification=verified":                        `"not_logged":1`,
+		"/api/v1/analytics/agents?category=ai&bucket=hour":                                         `"unidentified":[{"name":"ExampleBot","count":1}]`,
+		"/api/v1/analytics/agents/gptbot?verification=failed":                                      `"verifiable":true`,
+		"/api/v1/analytics/catalog":                                                                `"verification_lists"`,
+		"/api/v1/analytics/projects":                                                               `"example-web"`,
+		"/api/v1/analytics/projects/personal-site":                                                 `"custom_events":[]`,
+		"/api/v1/analytics/visitors?limit=50":                                                      `"label":"Visitor #307E…"`,
+		"/api/v1/analytics/visitors/307e7f1b1c824354f6883bd4bb2feded":                              `"ip":"203.0.113.7"`,
+		"/api/v1/analytics/sessions?visitor=307e7f1b1c824354f6883bd4bb2feded":                      `"returning":true`,
+		"/api/v1/analytics/sessions/c027a892971bf869a36b3316ce5c3516":                              `"evidence":"observed_referrer"`,
+		"/api/v1/analytics/events?kind=http&order=asc":                                             `"next_cursor":"c1.`,
+		"/api/v1/analytics/referrals":                                                              `"direct_or_unknown_sessions":3`,
+		"/api/v1/analytics/transitions":                                                            `"visitor_overlap"`,
+		"/api/v1/analytics/security":                                                               `"estimated_events":10`,
+		"/api/v1/analytics/sources":                                                                `"partition":"feed"`,
+		"/api/v1/analytics/storage":                                                                `"warn_gb":4`,
+		"/api/v1/analytics/status":                                                                 `"ingesting":true`,
 	} {
 		rec := get(h, path)
 		if rec.Code != 200 || !strings.Contains(rec.Body.String(), want) {
@@ -161,6 +165,9 @@ func TestAnalyticsReadsTide(t *testing.T) {
 		"/v1/overview?bucket=hour&from=2026-03-02T00%3A00%3A00Z&to=2026-03-03T00%3A00%3A00Z",
 		"/v1/visitors?limit=50",
 		"/v1/events?kind=http&order=asc",
+		"/v1/traffic?traffic=automated&verification=verified",
+		"/v1/agents?bucket=hour&category=ai",
+		"/v1/agents/gptbot?verification=failed",
 	} {
 		if !strings.Contains(asked, want) {
 			t.Errorf("Tide wasn't asked %s; asked:\n%s", want, asked)
@@ -179,7 +186,8 @@ var ipShaped = regexp.MustCompile(`\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b|[0-9a-
 func TestNoAddressOutsideVisitorDetail(t *testing.T) {
 	h, _ := newTideHandler(t)
 	for _, path := range []string{"overview", "traffic", "projects", "projects/personal-site", "visitors", "sessions",
-		"sessions/c027a892971bf869a36b3316ce5c3516", "events", "referrals", "transitions", "security", "sources", "storage", "status"} {
+		"sessions/c027a892971bf869a36b3316ce5c3516", "events", "referrals", "transitions", "security", "sources", "storage", "status",
+		"agents", "agents/gptbot", "catalog"} {
 		rec := get(h, "/api/v1/analytics/"+path)
 		if m := ipShaped.FindString(rec.Body.String()); m != "" {
 			t.Errorf("%s shows %q", path, m)
@@ -219,6 +227,15 @@ func TestAnalyticsRefusals(t *testing.T) {
 		"/api/v1/analytics/visitors/307e7f1b1c824354f6883bd4bb2feded?from=2026-03-02T00:00:00Z",
 		"/api/v1/analytics/sessions/NOT-AN-ID",
 		"/api/v1/analytics/projects/a%20b",
+		"/api/v1/analytics/traffic?traffic=browser_like", // removed in Tide v0.1.1
+		"/api/v1/analytics/events?verification=maybe",
+		"/api/v1/analytics/events?agent=a%20b",
+		"/api/v1/analytics/sessions?category=ai", // sessions take traffic and agent only
+		"/api/v1/analytics/overview?traffic=automated",
+		"/api/v1/analytics/agents?traffic=automated",
+		"/api/v1/analytics/agents/gptbot?category=ai",
+		"/api/v1/analytics/agents/%3Cb%3E",
+		"/api/v1/analytics/catalog?from=2026-03-02T00:00:00Z",
 	} {
 		rec := get(h, path)
 		if rec.Code != 400 {
@@ -275,7 +292,8 @@ func TestAnalyticsParamsMatchTide(t *testing.T) {
 		}
 	}
 	for p := range doc.Paths {
-		if strings.HasPrefix(p, "/v1/") && p != "/v1/openapi.json" && !served[p] {
+		// /v1/hosts is operational traffic, read by the source package for the Spark page and project panels.
+		if strings.HasPrefix(p, "/v1/") && p != "/v1/openapi.json" && p != "/v1/hosts" && !served[p] {
 			t.Errorf("Tide serves %s, which Vista doesn't read", p)
 		}
 	}
@@ -316,7 +334,7 @@ func TestAnalyticsTideProblems(t *testing.T) {
 	st.override = map[string]string{}
 	st.mu.Unlock()
 	body := get(h, "/api/v1/analytics/overview").Body.String()
-	if !strings.Contains(body, `"state":"partial"`) || !strings.Contains(body, `"state":"disabled"`) || !strings.Contains(body, `"requests":null`) {
+	if !strings.Contains(body, `"state":"partial"`) || !strings.Contains(body, `"source":"cloudflare_edge"`) || !strings.Contains(body, `"requests":null`) {
 		t.Errorf("coverage or nulls lost: %.400s", body)
 	}
 }
@@ -339,7 +357,7 @@ func TestAnalyticsTideDown(t *testing.T) {
 // TestAnalyticsEscapesMarkup keeps markup from Tide inert: JSON-escaped, served as JSON, never sniffed.
 func TestAnalyticsEscapesMarkup(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"schema_version":1,"data":{"external_referrers":[{"name":"<img src=x onerror=alert(1)>","count":1}],"internal_referrers":[],
+		w.Write([]byte(`{"schema_version":2,"data":{"ai_referrals":[],"external_referrers":[{"name":"<img src=x onerror=alert(1)>","count":1}],"internal_referrers":[],
 			"direct_or_unknown_sessions":0,"landing_pages":[{"page":{"project":null,"host":"a.example","path":"/<script>alert(1)</script>"},"sessions":1}]},
 			"range":null,"coverage":{"state":"unknown","sources":[],"gaps":[],"notes":[]},"generated_at":"2026-12-15T00:00:00Z"}`))
 	}))

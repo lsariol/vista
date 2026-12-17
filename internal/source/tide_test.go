@@ -16,7 +16,7 @@ import (
 	"github.com/lsariol/vista/internal/config"
 )
 
-// tideFixtures is Tide's published example answers for schema version 1.
+// tideFixtures is Tide's published example answers for schema version 2, as of Tide v0.1.2.
 const tideFixtures = "testdata/tide/v1"
 
 // fixture is one of Tide's example answers: its status and body.
@@ -85,6 +85,11 @@ func TestTideFixtures(t *testing.T) {
 		"overview-default-range": rt[TideEnvelope[TideOverview]],
 		"overview-project":       rt[TideEnvelope[TideOverview]],
 		"traffic":                rt[TideEnvelope[TideTraffic]],
+		"traffic-automated":      rt[TideEnvelope[TideTraffic]],
+		"agents":                 rt[TideEnvelope[TideAgents]],
+		"agent":                  rt[TideEnvelope[TideAgentDetail]],
+		"catalog":                rt[TideEnvelope[TideCatalog]],
+		"hosts":                  rt[TideEnvelope[TideHosts]],
 		"projects":               rt[TideEnvelope[[]TideProjectSummary]],
 		"project":                rt[TideEnvelope[TideProjectDetail]],
 		"visitors":               rt[TideEnvelope[TideList[TideVisitor]]],
@@ -136,19 +141,28 @@ func rt[T any](t *testing.T, name string, b []byte) { strictRoundTrip[T](t, name
 func TestTideSchemaProperties(t *testing.T) {
 	doc := openAPI(t)
 	types := map[string]any{
-		"APIStats": TideAPIStats{}, "Address": TideAddress{}, "Audience": TideAudience{}, "AuthStats": TideAuthStats{},
-		"Bucket": TideBucket{}, "Bytes": TideBytes{}, "Change": TideChange{}, "Client": TideClient{},
+		"AIReferral": TideAIReferral{}, "AIServiceEntry": TideAIService{}, "APIStats": TideAPIStats{}, "Address": TideAddress{},
+		"AgentBucket": TideAgentBucket{}, "AgentCount": TideAgentCount{}, "AgentDetail": TideAgentDetail{}, "AgentStats": TideAgentStats{},
+		"Agents": TideAgents{}, "Audience": TideAudience{}, "AuthStats": TideAuthStats{}, "AutomatedBrief": TideAutomatedBrief{},
+		"Backfill": TideBackfill{}, "BasisCounts": TideBasisCounts{}, "Bucket": TideBucket{}, "Bytes": TideBytes{},
+		"Catalog": TideCatalog{}, "CatalogAgent": TideCatalogAgent{}, "CategoryEntry": TideCategory{}, "CategoryStats": TideCategoryStats{},
+		"Change": TideChange{}, "ClassCounts": TideClassCounts{}, "Client": TideClient{},
 		"CounterSemantics": TideCounterSemantics{}, "Coverage": TideCoverage{}, "DurableCounters": TideDurableCounters{},
-		"Event": TideEvent{}, "Flow": TideFlow{}, "GapInfo": TideGap{}, "LandingStats": TideLanding{}, "Latency": TideLatency{},
+		"Edge": TideEdge{}, "EdgeBrief": TideEdgeBrief{}, "EdgeBucket": TideEdgeBucket{}, "EdgeCoverage": TideEdgeCoverage{},
+		"Engagement": TideEngagement{}, "Event": TideEvent{}, "EventClient": TideEventClient{},
+		"Flow": TideFlow{}, "GapInfo": TideGap{}, "HostBucket": TideHostBucket{}, "HostEdge": TideHostEdge{},
+		"HostOrigin": TideHostOrigin{}, "HostPoint": TideHostPoint{}, "HostProject": TideHostProject{}, "HostTotals": TideHostTotals{},
+		"HostTraffic": TideHostTraffic{}, "Hosts": TideHosts{}, "LandingStats": TideLanding{}, "Latency": TideLatency{},
 		"ListOfEvent": TideList[TideEvent]{}, "ListOfSessionSummary": TideList[TideSession]{}, "ListOfVisitor": TideList[TideVisitor]{},
 		"NamedCount": TideNamedCount{}, "Overlap": TideOverlap{}, "Overview": TideOverview{}, "Page": TidePage{},
 		"Project": TideProject{}, "ProjectDetail": TideProjectDetail{}, "ProjectStats": TideProjectStats{},
 		"ProjectSummary": TideProjectSummary{}, "Range": TideRange{}, "Ref": TideRef{}, "Referrals": TideReferrals{},
 		"RouteStats": TideRoute{}, "Security": TideSecurity{}, "SecurityStats": TideSecurityStats{},
 		"SessionDetail": TideSessionDetail{}, "SessionSummary": TideSession{}, "Source": TideRuntime{},
-		"SourceCoverage": TideSourceCoverage{}, "SourceSplit": TideSourceSplit{}, "SourceStatus": TideSourceStatus{},
-		"Status": TideStatus{}, "Step": TideStep{}, "Storage": TideStorage{}, "StorageBrief": TideStorageBrief{},
-		"StorageSample": TideStorageSample{}, "Traffic": TideTraffic{}, "Transitions": TideTransitions{},
+		"SourceCoverage": TideSourceCoverage{}, "SourceStatus": TideSourceStatus{},
+		"Status": TideStatus{}, "StatusClasses": TideStatusClasses{}, "Step": TideStep{}, "Storage": TideStorage{},
+		"StorageBrief": TideStorageBrief{}, "StorageSample": TideStorageSample{}, "Traffic": TideTraffic{}, "Transitions": TideTransitions{},
+		"VerificationCounts": TideVerificationCounts{}, "VerificationSet": TideVerificationSet{},
 		"Visitor": TideVisitor{}, "VisitorCount": TideVisitorCount{}, "VisitorDetail": TideVisitorDetail{},
 		"WindowVisitor": TideWindowVisits{},
 	}
@@ -272,7 +286,10 @@ func TestTideGet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if env.Data.Requests.Current != 16 || env.Coverage.State != "partial" || env.Data.Trend[0].Requests != nil {
+	ov := env.Data
+	c := ov.TrafficClasses
+	if ov.Requests.Current != 22 || c.Browser+c.Automated+c.Other+c.Unknown != ov.Requests.Current || env.Coverage.State != "partial" ||
+		ov.Trend[0].Requests != nil || ov.Edge == nil || ov.Engagement.UnclassifiedPageViews != 1 {
 		t.Errorf("%+v", env.Data)
 	}
 	r := (*seen)[0]
@@ -301,11 +318,11 @@ func asTideError(err error, te **TideError) bool {
 // TestTideSchemaVersion refuses an answer in another schema version.
 func TestTideSchemaVersion(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"schema_version":2,"data":{},"range":null,"coverage":{"state":"unknown","sources":[],"gaps":[],"notes":[]},"generated_at":"2026-12-15T00:00:00Z"}`))
+		w.Write([]byte(`{"schema_version":1,"data":{},"range":null,"coverage":{"state":"unknown","sources":[],"gaps":[],"notes":[]},"generated_at":"2026-12-15T00:00:00Z"}`))
 	}))
 	defer srv.Close()
 	s := NewSet(config.Config{TideURL: srv.URL, TideToken: "t"}, quiet)
-	if _, err := TideGet[TideOverview](context.Background(), s, "/v1/overview", TideQuery{}); err == nil || !strings.Contains(err.Error(), "schema version 2") {
+	if _, err := TideGet[TideOverview](context.Background(), s, "/v1/overview", TideQuery{}); err == nil || !strings.Contains(err.Error(), "schema version 1") {
 		t.Errorf("got %v", err)
 	}
 }

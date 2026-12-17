@@ -478,6 +478,8 @@ a:hover { text-decoration: underline; }
 .legend i.dashed { width: 14px; height: 0; border-top: 2px dashed; border-radius: 0; vertical-align: 2px; background: none; }
 .legend i.shade-key { background: rgba(131, 151, 176, .35); }
 .legend i.shade-key.gap { background: rgba(255, 190, 69, .4); }
+.stack-bar { display: flex; height: 10px; margin-top: 10px; overflow: hidden; border-radius: 5px; background: #1c2a3b; }
+.stack-bar span { display: block; height: 100%; }
 .legend i.line-key { width: 16px; height: 0; border-top: 2px solid #9fc6ea; border-radius: 0; vertical-align: 2px; }
 .legend i.line-key.dashed { border-top-style: dashed; border-color: #9fc6ea; }
 .legend i.obs-key { background: var(--blue); }

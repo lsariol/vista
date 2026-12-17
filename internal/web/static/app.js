@@ -498,6 +498,7 @@
   }
 
   // drawChart draws a time chart's grid, lines, deploy markers and tooltip at width W.
+  let chartSeq = 0;
   function drawChart(wrap, W, { height = 190, from, to, series, markers = [], shades = [], label, yMax = 100,
     axis = (v) => `${Math.round(v)}%`, tipFmt = (v) => fmtPct(v, 1) }) {
     const H = height, pad = { l: 52, r: 10, t: 10, b: 22 };
@@ -531,18 +532,23 @@
       svg.append(s('line', { x1: X(m.t), x2: X(m.t), y1: y0, y2: y1, stroke: m.color, 'stroke-width': 1.2, 'stroke-dasharray': '3 3', opacity: 0.8 },
         s('title', null, m.label)));
     }
+    // A bucket can start before the range (a day bucket at midnight): lines stay inside the plot.
+    const clipId = `clip-${++chartSeq}`;
+    svg.append(s('defs', null, s('clipPath', { id: clipId }, s('rect', { x: x0, y: 0, width: Math.max(0, x1 - x0), height: H }))));
+    const plot = s('g', { 'clip-path': `url(#${clipId})` });
+    svg.append(plot);
     for (const se of series) {
       for (const seg of segments(se.points)) {
         if (se.band && seg.every((p) => isNum(p.min) && isNum(p.max))) {
           const top = seg.map((p) => `${X(p.t).toFixed(1)},${Y(p.max).toFixed(1)}`);
           const bottom = seg.slice().reverse().map((p) => `${X(p.t).toFixed(1)},${Y(p.min).toFixed(1)}`);
-          svg.append(s('polygon', { points: [...top, ...bottom].join(' '), fill: se.color, opacity: 0.12 }));
+          plot.append(s('polygon', { points: [...top, ...bottom].join(' '), fill: se.color, opacity: 0.12 }));
         }
         if (seg.length === 1) {
-          svg.append(s('circle', { cx: X(seg[0].t), cy: Y(seg[0].v), r: 1.8, fill: se.color }));
+          plot.append(s('circle', { cx: X(seg[0].t), cy: Y(seg[0].v), r: 1.8, fill: se.color }));
         } else {
           const d = seg.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)},${Y(p.v).toFixed(1)}`).join(' ');
-          svg.append(s('path', { d, fill: 'none', stroke: se.color, 'stroke-width': 1.7, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'stroke-dasharray': se.dash ? '5 4' : null }));
+          plot.append(s('path', { d, fill: 'none', stroke: se.color, 'stroke-width': 1.7, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'stroke-dasharray': se.dash ? '5 4' : null }));
         }
       }
     }
@@ -1434,8 +1440,9 @@
       const env = await api(`/api/v1/analytics/projects/${encodeURIComponent(name)}?${qs}`);
       const st = env.data.stats;
       host.replaceChildren(h('div', { class: 'card' },
-        kv('Requests', fmtCount(st.requests)), kv('Page views', fmtCount(st.page_views)), kv('Visitors', fmtCount(st.visitors)),
-        kv('Sessions started', fmtCount(st.sessions_started)), kv('Server errors', h('span', { class: st.responses_5xx ? 'red' : '' }, fmtCount(st.responses_5xx))),
+        kv('Requests', fmtCount(st.requests)), kv('Automated requests', fmtCount(st.automated_requests)),
+        kv('Page views, browsers', fmtCount(st.page_views)), kv('Visitors, browsers', fmtCount(st.visitors)),
+        kv('Sessions started, browsers', fmtCount(st.sessions_started)), kv('Server errors', h('span', { class: st.responses_5xx ? 'red' : '' }, fmtCount(st.responses_5xx))),
         env.coverage.state !== 'complete_within_observed_scope' ? kv('Coverage', h('span', { class: 't-degraded' }, env.coverage.state.replace(/_/g, ' '))) : null,
         h('div', { class: 'quick-links' }, h('a', { class: 'btn', href: link }, icon('chart', 15), 'Analytics'),
           h('a', { class: 'btn', href: `#/analytics/journeys?project=${encodeURIComponent(name)}` }, icon('pulse', 15), 'Journeys'))));
