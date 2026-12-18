@@ -102,13 +102,14 @@ The pages read Tide through Vista's own read-only API. Each route takes the same
 | `GET /api/v1/analytics/security` | `/v1/security` | `from`, `to`, `project`, `host` |
 | `GET /api/v1/analytics/agents` | `/v1/agents` | `from`, `to`, `project`, `host`, `category`, `verification`, `bucket` |
 | `GET /api/v1/analytics/agents/{id}` | `/v1/agents/{id}` | `from`, `to`, `project`, `host`, `verification`, `bucket` |
+| `GET /api/v1/analytics/hosts` | `/v1/hosts` | `from`, `to`, `project`, `host`, `bucket` |
 | `GET /api/v1/analytics/catalog` | `/v1/catalog` | none |
 | `GET /api/v1/analytics/status`, `sources`, `storage` | `/v1/status`, `/v1/sources`, `/v1/storage` | none |
 | `GET /api/v1/analytics/health` | `/healthz`, `/readyz` | none |
 
 `from` and `to` are RFC 3339 times at most 366 days apart; `bucket=hour` covers at most 31 days. `traffic` is `browser`, `automated`, `other` or `unknown`; `agent` is an agent ID from the catalog; `category` is a category ID or `ai`; `verification` is `verified`, `failed` or `unverified`. Errors are `{"error": "...", "code": "..."}`: `400` for a parameter Vista refuses, `404` when Tide has no such project, visitor or session, `503` with code `not_connected` when Tide isn't set up, `503` with `Retry-After` when Tide is busy or unavailable, and `502` when it can't be reached. A session's ID can change when a late event arrives: the page then looks for the visitor's session that covers the same time.
 
-Traffic per site on the Spark page isn't part of this API: Vista reads Tide's `/v1/hosts` itself, one request for every host, kept for five minutes per range, and puts it in `GET /api/v1/overview`. It counts every request, including those the audience figures leave out, such as monitors, and it marks hours imported from earlier history.
+The Analytics pages read `hosts` to tell a project Tide has never read a request line for, whose origin figures are unknown rather than zero. Traffic per site on the Spark page doesn't go through this API: Vista reads Tide's `/v1/hosts` itself, one request for every host, kept for five minutes per range, and puts it in `GET /api/v1/overview`. It counts every request, including those the audience figures leave out, such as monitors, and it marks hours imported from earlier history.
 
 ## Development
 
@@ -117,7 +118,7 @@ go test -race ./...
 docker build --target test .   # gofmt, vet and the tests, as before a deploy
 ```
 
-The dashboard is plain HTML, CSS and JavaScript in `internal/web/static`, built into the binary; there is no build step. Every value from a source is put on the page as text, never as HTML, because log lines are untrusted.
+The dashboard is plain HTML, CSS and JavaScript in `internal/web/static`, built into the binary; there is no build step. The files are served under `/assets/<build>/`, where the build is a hash of their content, and may be cached for a year; the page itself is never cached. Every answer carries the build in `X-Vista-Build`, so a page left open reloads itself after a deploy, or offers a reload button while a form is being filled in or a panel is open. Every value from a source is put on the page as text, never as HTML, because log lines are untrusted.
 
 | Folder | What's in it |
 |---|---|

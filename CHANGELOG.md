@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.4.1 (2026-12-18)
+
+Vista no longer runs outdated scripts after an update, and says more plainly what each figure is: a reading now or over the range, at Cloudflare's edge or at the origin, unknown or zero.
+
+### Fixed
+
+- The page's scripts and style sheet are served under a hash of their content, so neither a browser nor Cloudflare can keep an old copy after an update. A page left open reloads itself once the new version answers, or shows a reload button while a form is being filled in or a project's panel is open.
+- A project's panel lists its newest error lines again, instead of `[object HTMLDivElement]`, and an empty log search no longer shows `null`.
+- Projects whose sites Tide has never logged at the origin show their origin figures as unknown in Analytics, not as zero, beside Cloudflare's estimate at the edge. A project's panel no longer asks Tide about a project Tide doesn't count, which failed on every opening, and its visitors cover the same window as its traffic.
+- The Overview's automated summary lists all four verification results: verified, failed, unverified and unidentified.
+- The latest server reading is the same whichever range is chosen.
+- Chosen dates are checked as they're entered, and dates in the address that can't be used say so instead of quietly showing the last 7 days.
+- The Kind and Order menus in Events and security apply at once, like every other menu.
+- Time axes name months on long ranges instead of weekdays, the storage chart labels its days, and small charts step in whole numbers.
+- Every row that opens a project can be reached and opened with the keyboard, the Tab key stays inside an open panel, and closing it returns to the row. The sidebar's links keep their names when their labels are hidden on a phone.
+
+### Changed
+
+- The Overview's tiles and network card say their large figure is the latest reading and their line covers the last hour.
+- Errors and bytes on the Spark page's traffic per site are labelled as the edge's, and server errors in Analytics as the origin's. An edge card on a filtered view says which clients it covers, and a project's panel says how many edge requests were imported from earlier history.
+- A project's panel gives CPU as a share of all the server's cores, like the containers table.
+- Network and disk rates show their direction, a container without a memory limit says so, disk use per project includes its containers, and a project's storage lists images and containers apart.
+- A version Sonar doesn't know shows the one Lighthouse deployed, marked as such.
+- The top bar's range menu is hidden on Logs, Incidents and Sources, where it changed nothing.
+- `GET /api/v1/analytics/hosts` passes on Tide's traffic per host, with the same checks as the other Analytics routes.
+
 ## v0.4.0 (2026-12-17)
 
 Vista reads Tide v0.1.2, which tells browsers from automated agents and now provides every site's traffic. Tide is Vista's only source of HTTP traffic: Vista no longer reads traffic or application reports from Sonar.
