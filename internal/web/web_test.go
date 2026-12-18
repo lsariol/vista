@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/lsariol/vista/internal/config"
@@ -127,6 +128,67 @@ func TestHealthAndPage(t *testing.T) {
 	}
 	if rec := get(h, "/api/v1/nope"); rec.Code != 404 || !strings.Contains(rec.Body.String(), "error") {
 		t.Errorf("unknown API path: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// TestAssetsVersioned serves the files under their build, so a deploy can't leave a browser on old ones.
+func TestAssetsVersioned(t *testing.T) {
+	h, _ := newTestHandler(t, false)
+	rec := get(h, "/")
+	build := rec.Header().Get("X-Vista-Build")
+	body := rec.Body.String()
+	if len(build) != 16 || strings.Contains(body, "{{") {
+		t.Fatalf("build %q, page %s", build, body)
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("the page is kept: Cache-Control %q", cc)
+	}
+	if !strings.Contains(body, `<meta name="vista-build" content="`+build+`">`) {
+		t.Errorf("the page doesn't carry its build")
+	}
+	for _, f := range []string{"app.js", "analytics.js", "app.css", "favicon.svg"} {
+		path := "/assets/" + build + "/" + f
+		if !strings.Contains(body, `"`+path+`"`) {
+			t.Errorf("the page doesn't load %s", path)
+		}
+		rec := get(h, path)
+		if rec.Code != 200 || rec.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" || rec.Body.Len() == 0 {
+			t.Errorf("%s: %d %q", path, rec.Code, rec.Header().Get("Cache-Control"))
+		}
+	}
+	if rec := get(h, "/index.html"); rec.Code != 200 || rec.Body.String() != body {
+		t.Errorf("/index.html: %d", rec.Code)
+	}
+	// A page from before a deploy asks for the old build's files: refused and never kept, so a reload fetches the new page.
+	for _, path := range []string{"/assets/0123456789abcdef/app.js", "/assets/" + build + "/index.html"} {
+		if rec := get(h, path); rec.Code != 404 || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: %d %q", path, rec.Code, rec.Header().Get("Cache-Control"))
+		}
+	}
+	// Every answer names the build, so an open page notices an update.
+	if rec := get(h, "/api/v1/overview"); rec.Header().Get("X-Vista-Build") != build {
+		t.Errorf("the API doesn't name the build: %q", rec.Header().Get("X-Vista-Build"))
+	}
+}
+
+// TestBuildFollowsFiles changes the build whenever a file changes.
+func TestBuildFollowsFiles(t *testing.T) {
+	page := func(js string) *assets {
+		a, err := loadAssets(fstest.MapFS{
+			"index.html": {Data: []byte(`<script src="/assets/{{build}}/app.js"></script>`)},
+			"app.js":     {Data: []byte(js)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	a, b, c := page("one"), page("two"), page("one")
+	if a.build == b.build || a.build != c.build {
+		t.Errorf("builds %s, %s, %s", a.build, b.build, c.build)
+	}
+	if string(a.index) != `<script src="/assets/`+a.build+`/app.js"></script>` {
+		t.Errorf("index %s", a.index)
 	}
 }
 
