@@ -246,14 +246,15 @@
   };
 
   // ---------- Pages and routing ----------
+  // ownRange marks a page the top bar's range doesn't apply to: it has its own, or fixed periods. The menu is hidden there.
   const PAGES = [
     { id: 'overview', label: 'Overview', icon: 'home', render: renderOverview, auto: true, sub: 'What needs attention on Spark and its projects' },
     { id: 'projects', label: 'Projects', icon: 'box', render: renderProjects, auto: true, sub: 'Every project Sonar watches, with its version and availability' },
     { id: 'spark', label: 'Spark', icon: 'server', render: renderSpark, auto: true, sub: 'The server itself: its resources and the infrastructure every project relies on' },
     { id: 'activity', label: 'Activity', icon: 'pulse', render: renderActivity, auto: true, sub: 'Deploys, health changes, errors and log gaps on one timeline' },
-    { id: 'logs', label: 'Logs', icon: 'logs', render: renderLogs, auto: false, sub: 'Search what every container wrote, kept by Blackbox' },
-    { id: 'incidents', label: 'Incidents', icon: 'bell', render: renderIncidents, auto: true, sub: 'Availability and the days projects were down or degraded' },
-    { id: 'sources', label: 'Sources', icon: 'layers', render: renderSources, auto: true, sub: 'Where Vista\'s information comes from, and how fresh it is' },
+    { id: 'logs', label: 'Logs', icon: 'logs', render: renderLogs, auto: false, ownRange: true, sub: 'Search what every container wrote, kept by Blackbox' },
+    { id: 'incidents', label: 'Incidents', icon: 'bell', render: renderIncidents, auto: true, ownRange: true, sub: 'Availability and the days projects were down or degraded' },
+    { id: 'sources', label: 'Sources', icon: 'layers', render: renderSources, auto: true, ownRange: true, sub: 'Where Vista\'s information comes from, and how fresh it is' },
   ];
 
   // parseHash is the page, argument and parameters in the address.
@@ -272,7 +273,7 @@
 
   // buildNav draws the page links.
   function buildNav() {
-    put($('#nav'), ...PAGES.map((p) => h('a', { href: `#/${p.id}`, 'data-page': p.id },
+    put($('#nav'), ...PAGES.map((p) => h('a', { href: `#/${p.id}`, 'data-page': p.id, 'aria-label': p.label, title: p.label },
       h('span', { class: 'nav-ico', 'aria-hidden': 'true' }, icon(p.icon)),
       h('span', { class: 'nav-label' }, p.label),
       p.id === 'overview' ? h('span', { class: 'nav-count', id: 'navCount', hidden: true }) : null)));
@@ -363,7 +364,7 @@
     const page = $('#page');
     const a = document.activeElement;
     if (a && page.contains(a) && a.matches('input, select, textarea')) return true;
-    if (page.querySelector('.log-more:not([hidden]), .steps:not([hidden]), .ev-more:not([hidden]), .paged')) return true;
+    if (page.querySelector('.log-more:not([hidden]), .steps:not([hidden]), .ev-more:not([hidden]), .paged, form.dirty')) return true;
     const sel = window.getSelection();
     return !!(sel && !sel.isCollapsed && page.contains(sel.anchorNode));
   }
@@ -453,6 +454,10 @@
     return svg;
   }
 
+  // rowOpens makes a table row open something by click, Enter or Space, and reachable with Tab.
+  const rowOpens = (open, label) => ({ class: 'clickable', tabindex: 0, title: label, 'data-fk': label,
+    onclick: open, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } } });
+
   // STATE_RANK orders states worst first.
   const STATE_RANK = { down: 0, degraded: 1, unknown: 2, updating: 3, healthy: 4 };
   // sortRows orders rows by the table's chosen column, unknown values last.
@@ -530,7 +535,7 @@
   // drawChart draws a time chart's grid, lines, deploy markers and tooltip at width W.
   let chartSeq = 0;
   function drawChart(wrap, W, { height = 190, from, to, series, markers = [], shades = [], label, yMax = 100,
-    axis = (v) => `${Math.round(v)}%`, tipFmt = (v) => fmtPct(v, 1) }) {
+    axis = (v) => `${Math.round(v)}%`, tipFmt = (v) => fmtPct(v, 1), unit }) {
     const H = height, pad = { l: 52, r: 10, t: 10, b: 22 };
     const x0 = pad.l, x1 = W - pad.r, y0 = pad.t, y1 = H - pad.b;
     const all = series.flatMap((se) => se.points.map((p) => p.t));
@@ -549,7 +554,7 @@
     for (let i = 0; i <= ticks; i++) {
       const t = tMin + span * i / ticks;
       const anchor = i === 0 ? 'start' : i === ticks ? 'end' : 'middle';
-      svg.append(s('text', { x: X(t), y: H - 5, 'text-anchor': anchor }, tickLabel(t, span)));
+      svg.append(s('text', { x: X(t), y: H - 5, 'text-anchor': anchor }, tickLabel(t, span, unit)));
     }
     // Shaded spans: gaps and times nothing was observed.
     for (const sh of shades) {
@@ -597,7 +602,8 @@
       for (let i = 1; i < base.length; i++) if (Math.abs(base[i].t - t) < Math.abs(base[best].t - t)) best = i;
       const px = X(base[best].t);
       cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.setAttribute('opacity', 0.6);
-      const rows = [h('div', { class: 'muted' }, fmtFull(new Date(base[best].t).toISOString()))];
+      const at = new Date(base[best].t);
+      const rows = [h('div', { class: 'muted' }, unit === 'day' ? at.toLocaleDateString([], { dateStyle: 'medium' }) : fmtFull(at.toISOString()))];
       for (const se of series) {
         const p = se.points[best];
         let v = p && isNum(p.v) ? tipFmt(p.v) : 'no data';
@@ -637,11 +643,14 @@
     return out;
   }
 
-  // tickLabel is a time axis label: a time of day, or a day on longer spans.
-  function tickLabel(t, span) {
+  // tickLabel is a time axis label: a time of day, a weekday, a date or a month, by how long the axis is.
+  // unit 'day' labels days whatever the span, for a chart of one value a day.
+  function tickLabel(t, span, unit) {
     const d = new Date(t);
-    if (span <= 36 * 3600e3) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    return d.toLocaleDateString([], { weekday: 'short', day: 'numeric' });
+    if (span <= 36 * 3600e3 && unit !== 'day') return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (span <= 10 * 864e5 && unit !== 'day') return d.toLocaleDateString([], { weekday: 'short', day: 'numeric' });
+    if (span <= 200 * 864e5) return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    return d.toLocaleDateString([], { month: 'short', year: 'numeric' });
   }
 
   // hostChart is the host's CPU, memory and disk over the range, with deploys marked.
@@ -799,7 +808,7 @@
       h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
         h('thead', null, h('tr', null, h('th', null, 'Project'), h('th', { class: 'num' }, 'Data folder'), h('th', { class: 'num' }, 'Images'),
           h('th', { class: 'num', title: 'What the containers wrote outside their volumes' }, 'Containers'), h('th', { class: 'num' }, 'Volumes'), h('th', { class: 'num' }, 'In all'))),
-        h('tbody', null, rows.map((p) => h('tr', { class: 'clickable', onclick: () => openProject(p.project) },
+        h('tbody', null, rows.map((p) => h('tr', rowOpens(() => openProject(p.project), `Open ${p.project}`),
           h('td', { class: 'name-cell' }, p.project),
           h('td', { class: 'num' }, isNum(p.data_bytes) ? fmtBytes(p.data_bytes) : '—', p.data_unreadable ? h('div', { class: 'cov' }, `${p.data_unreadable} unreadable`) : null),
           h('td', { class: 'num' }, fmtBytes(p.image_bytes)), h('td', { class: 'num' }, fmtBytes(p.container_bytes)), h('td', { class: 'num' }, fmtBytes(p.volume_bytes)),
@@ -897,7 +906,7 @@
     const draw = () => {
       const rows = sortRows('logvol', sources.slice().sort((a, b) => b.lines - a.lines), cols);
       put(wrap, h('table', { class: 'table' }, h('thead', null, sortHeader('logvol', cols, draw)),
-        h('tbody', null, rows.map((x) => h('tr', { class: x.project ? 'clickable' : '', onclick: x.project ? () => openProject(x.project) : null }, cols.map((c) => c.cell(x)))))));
+        h('tbody', null, rows.map((x) => h('tr', x.project ? rowOpens(() => openProject(x.project), `Open ${x.project}`) : null, cols.map((c) => c.cell(x)))))));
     };
     draw();
     return h('article', { class: 'card panel' }, head, sources.length ? wrap : h('div', { class: 'empty' }, 'Blackbox holds no lines yet.'));
@@ -1055,8 +1064,7 @@
       rows = sortRows('containers', rows, cols);
       count.textContent = ctrs ? plural(rows.length, 'container', 'containers') : '';
       put(wrap, h('table', { class: 'table containers' }, h('thead', null, sortHeader('containers', cols, draw)),
-        h('tbody', null, rows.length ? rows.map((c) => h('tr', { class: 'clickable', tabindex: 0, title: `Open ${c.project}`,
-          onclick: () => openProject(c.project), onkeydown: (e) => { if (e.key === 'Enter') openProject(c.project); } }, cols.map((col) => col.cell(c))))
+        h('tbody', null, rows.length ? rows.map((c) => h('tr', rowOpens(() => openProject(c.project), `Open ${c.project}`), cols.map((col) => col.cell(c))))
           : h('tr', null, h('td', { colspan: cols.length, class: 'empty' }, ctrs ? 'No containers match.' : 'Sonar can\'t be read.')))));
     };
     draw();
@@ -1231,11 +1239,7 @@
     const wrap = h('div', { class: 'scroll-x' });
     const draw = () => {
       const rows = filter ? projects.filter(filter) : projects;
-      const tr = (p) => h('tr', {
-        class: 'clickable', tabindex: 0, title: `Open ${p.name}`,
-        onclick: () => openProject(p.name),
-        onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openProject(p.name); } },
-      }, cols.map((c) => c.cell(p)));
+      const tr = (p) => h('tr', rowOpens(() => openProject(p.name), `Open ${p.name}`), cols.map((c) => c.cell(p)));
       let body;
       if (!rows.length) {
         body = [h('tr', null, h('td', { colspan: cols.length, class: 'empty' }, projects.length ? 'No projects match.' : 'No projects: Sonar can\'t be read.'))];
@@ -1299,6 +1303,7 @@
   async function openProject(name, { fromRoute = false } = {}) {
     if (!fromRoute) setProjectParam(name);
     const back = $('#drawerBackdrop');
+    if (back.hidden) state.drawerOpener = document.activeElement;
     $('#drawerName').textContent = name;
     const content = $('#drawerContent');
     put(content, h('div', { class: 'loading' }, 'Loading…'));
@@ -1564,6 +1569,12 @@
     if (back.hidden) return;
     back.hidden = true;
     if (updateHash) setProjectParam(null);
+    // Closed by hand: back to what opened it, or to its replacement if a refresh redrew the page. A link that navigated leaves focus alone.
+    const opener = state.drawerOpener;
+    state.drawerOpener = null;
+    if (!updateHash || !opener) return;
+    if (opener.isConnected) opener.focus();
+    else refocus({ tag: opener.tagName, key: opener.dataset.fk || opener.getAttribute('href') || opener.textContent.trim().slice(0, 80) });
   }
 
   // section is a titled part of the project panel.
@@ -1685,7 +1696,8 @@
     const wrap = h('div', { class: 'chart-wrap' });
     const draw = (W) => {
       const pad = { l: 40, r: 8, t: 8, b: 20 }, H = height, n = err.length;
-      const top = niceMax(Math.max(1, ...err.map((e, i) => e + warn[i])));
+      let top = niceMax(Math.max(2, ...err.map((e, i) => e + warn[i])));
+      if (top < 10) top = Math.ceil(top / 2) * 2; // the middle line stays a whole number
       const bw = (W - pad.l - pad.r) / n;
       const Y = (v) => H - pad.b - (H - pad.t - pad.b) * v / top;
       const svg = s('svg', { class: 'chart', width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Error and warning lines per bucket' });
@@ -1908,7 +1920,7 @@
           : !inc.incidents.length ? h('div', { class: 'empty' }, 'No project was down or degraded in the last 30 days.')
             : h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
               h('thead', null, h('tr', null, h('th', null, 'Began'), h('th', null, 'Project'), h('th', null, 'State'), h('th', { class: 'num' }, 'Lasted'), h('th', null, 'What wasn\'t up'))),
-              h('tbody', null, inc.incidents.map((i) => h('tr', { class: 'clickable', onclick: () => openProject(i.project) },
+              h('tbody', null, inc.incidents.map((i) => h('tr', rowOpens(() => openProject(i.project), `Open ${i.project}`),
                 h('td', { class: 'mono', title: `${fmtFull(i.start)} to ${fmtFull(i.end)}` }, fmtTime(i.start)),
                 h('td', { class: 'name-cell' }, i.project), h('td', null, badge(i.state)),
                 h('td', { class: 'num' }, fmtSeconds((Date.parse(i.end) - Date.parse(i.start)) / 1000)),
@@ -1920,7 +1932,7 @@
           inc.days.length ? h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
             h('thead', null, h('tr', null, h('th', null, 'Day (UTC)'), h('th', null, 'Project'), h('th', null, 'Worst'),
               h('th', { class: 'num' }, 'Down'), h('th', { class: 'num' }, 'Degraded'), h('th', { class: 'num' }, 'Uptime'))),
-            h('tbody', null, inc.days.map((d) => h('tr', { class: 'clickable', onclick: () => openProject(d.project) },
+            h('tbody', null, inc.days.map((d) => h('tr', rowOpens(() => openProject(d.project), `Open ${d.project}`),
               h('td', { class: 'mono' }, d.date), h('td', { class: 'name-cell' }, d.project), h('td', null, badge(d.state)),
               h('td', { class: 'num' }, d.down_minutes ? fmtMinutes(d.down_minutes) : '—'),
               h('td', { class: 'num' }, d.degraded_minutes ? fmtMinutes(d.degraded_minutes) : '—'),
@@ -1931,7 +1943,7 @@
           h('div', { class: 'panel-head' }, h('div', { class: 'panel-title' }, iconFor('◇'), 'Availability')),
           h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
             h('thead', null, h('tr', null, h('th', null, 'Project'), h('th', null, 'Monitoring'), h('th', { class: 'num' }, '30 days'), h('th', { class: 'num' }, '90 days'))),
-            h('tbody', null, inc.availability.map((a) => h('tr', { class: 'clickable', onclick: () => openProject(a.project) },
+            h('tbody', null, inc.availability.map((a) => h('tr', rowOpens(() => openProject(a.project), `Open ${a.project}`),
               h('td', { class: 'name-cell' }, a.project), h('td', { class: 'muted' }, a.monitoring),
               h('td', { class: 'num' }, fmtUptime(a.uptime_30d), h('div', { class: 'cov' }, `${Math.round(a.uptime_30d.coverage_pct)}% observed`)),
               h('td', { class: 'num' }, fmtUptime(a.uptime_90d), h('div', { class: 'cov' }, `${Math.round(a.uptime_90d.coverage_pct)}% observed`))))))))),
@@ -1994,7 +2006,7 @@
       state.range = e.target.value;
       store.set('vista.range', state.range);
       const { page, params } = parseHash();
-      if (params.has('range') && (page.id === 'activity' || page.id === 'logs')) {
+      if (params.has('range') && page.id === 'activity') {
         params.set('range', state.range);
         params.delete('from'); params.delete('to');
         location.hash = `#/${page.id}?${params}`;
@@ -2016,6 +2028,7 @@
     $('#drawerBackdrop').addEventListener('click', (e) => { if (e.target === e.currentTarget) closeDrawer(); });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') closeDrawer();
+      if (e.key === 'Tab' && !$('#drawerBackdrop').hidden) trapFocus(e);
       if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.target.matches('input, select, textarea')) {
         e.preventDefault();
         $('#search').focus();
@@ -2035,6 +2048,17 @@
     countOnly();
     setInterval(countOnly, 60000);
   }
+  // trapFocus keeps Tab inside the open drawer, which is modal.
+  function trapFocus(e) {
+    const drawer = $('#drawerBackdrop .drawer');
+    const items = [...drawer.querySelectorAll('a[href], button:not([disabled]), input, select, textarea, [tabindex="0"]')].filter((x) => x.offsetParent !== null);
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (!drawer.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+    else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
+
   // ---------- Other scripts' pages ----------
 
   // registerPage adds a page from another script, after the page named by after.

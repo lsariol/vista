@@ -28,11 +28,14 @@
   function readRange(params) {
     let preset = params.get('p') || store.get('vista.analytics.range', '7d');
     if (!PRESETS.some(([k]) => k === preset)) preset = '7d';
-    let from, to;
+    let from, to, problem = '';
     if (preset === 'custom') {
       from = Date.parse(params.get('from') || '');
       to = Date.parse(params.get('to') || '');
-      if (!isNum(from) || !isNum(to) || from >= to) preset = '7d';
+      problem = !isNum(from) || !isNum(to) ? 'The address\'s dates aren\'t readable'
+        : from >= to ? 'The address\'s first date isn\'t before its last'
+          : to - from > 366 * DAY ? 'The address\'s dates span more than the 366 days Tide answers' : '';
+      if (problem) preset = '7d';
     }
     if (preset !== 'custom') {
       const days = PRESETS.find(([k]) => k === preset)[2];
@@ -43,7 +46,7 @@
     const bucket = span <= 2 * DAY ? 'hour' : span <= 120 * DAY ? 'day' : 'month';
     const label = preset === 'custom' ? `${new Date(from).toLocaleDateString()} to ${new Date(to - 1).toLocaleDateString()}`
       : PRESETS.find(([k]) => k === preset)[1];
-    return { preset, from, to, span, bucket, label };
+    return { preset, from, to, span, bucket, label, problem };
   }
 
   // keep is the parameters a link inside Analytics carries along: the range and the project.
@@ -185,7 +188,8 @@
       series.push({ name: `${name}, previous period`, color, dash: true,
         points: previous.slice(0, buckets.length).map((b) => ({ t: Date.parse(b.start) + range.span, v: b[key] })) });
     }
-    const top = niceMax(Math.max(4, ...series.flatMap((se) => se.points.map((p) => (isNum(p.v) ? p.v : 0)))) * 1.1);
+    let top = niceMax(Math.max(4, ...series.flatMap((se) => se.points.map((p) => (isNum(p.v) ? p.v : 0)))) * 1.1);
+    if (top < 20) top = Math.ceil(top / 4) * 4; // quarters stay whole numbers
     const axis = (v) => (v >= 1e4 ? `${(v / 1e3).toFixed(0)}k` : fmtCount(Math.round(v)));
     return [
       lineChart({ height, from: range.from, to: range.to, yMax: top, axis, tipFmt: fmtCount, label: lines.map((l) => l[1]).join(', ') + ' over time',
@@ -282,24 +286,39 @@
       const qs = new URLSearchParams(next).toString();
       location.hash = `#/analytics${sub ? `/${sub}` : ''}${ctx.arg ? `/${encodeURIComponent(ctx.arg)}` : ''}${qs ? `?${qs}` : ''}`;
     };
-    const dates = h('form', { class: 'range-dates', hidden: range.preset !== 'custom', onsubmit: (e) => {
-      e.preventDefault();
-      const f = new FormData(e.target);
+    // checkDates is the chosen days as a range, or what's wrong with them.
+    const checkDates = (form) => {
+      const f = new FormData(form);
       const a = String(f.get('from') || ''), b = String(f.get('to') || '');
       const from = a ? new Date(`${a}T00:00`) : null, to = b ? new Date(`${b}T00:00`) : null;
-      const msg = e.target.querySelector('.form-msg');
-      if (!from || !to || isNaN(from) || isNaN(to)) { msg.textContent = 'Choose both dates.'; return; }
+      if (!from || !to || isNaN(from) || isNaN(to)) return { problem: 'Choose both dates.' };
       to.setDate(to.getDate() + 1); // the last day is included
-      if (to <= from) { msg.textContent = 'The first date must be before the last.'; return; }
-      if (to - from > 366 * DAY) { msg.textContent = 'Tide answers at most 366 days at once.'; return; }
-      go({ p: 'custom', from: iso(from), to: iso(to) });
-    } },
+      if (to <= from) return { problem: 'The first day must be on or before the last.' };
+      if (to - from > 366 * DAY) return { problem: 'Tide answers at most 366 days at once.' };
+      return { from, to };
+    };
+    const showCheck = (form) => {
+      const c = checkDates(form);
+      form.querySelector('.form-msg').textContent = c.problem || '';
+      form.querySelector('button').disabled = !!c.problem;
+      form.querySelector('input[name="to"]').setAttribute('aria-invalid', String(!!c.problem));
+      return c;
+    };
+    const dates = h('form', { class: 'range-dates', hidden: range.preset !== 'custom' && !range.problem, novalidate: true,
+      oninput: (e) => { e.currentTarget.classList.add('dirty'); showCheck(e.currentTarget); },
+      onsubmit: (e) => {
+        e.preventDefault();
+        const c = showCheck(e.target);
+        if (c.problem) return;
+        e.target.classList.remove('dirty');
+        go({ p: 'custom', from: iso(c.from), to: iso(c.to) });
+      } },
     h('label', null, h('span', { class: 'sr-only' }, 'First day'), h('input', { class: 'input', type: 'date', name: 'from', value: localDay(range.from) })),
     h('span', { class: 'muted' }, 'to'),
     h('label', null, h('span', { class: 'sr-only' }, 'Last day'), h('input', { class: 'input', type: 'date', name: 'to', value: localDay(range.to - 1) })),
-    h('button', { class: 'btn', type: 'submit' }, 'Show'), h('span', { class: 'form-msg t-degraded', 'aria-live': 'polite' }));
+    h('button', { class: 'btn', type: 'submit' }, 'Show'), h('span', { class: 'form-msg t-degraded', role: 'alert' }, range.problem ? `${range.problem}, so the last 7 days are shown.` : ''));
     const preset = h('select', { class: 'select', 'aria-label': 'Time range', onchange: (e) => {
-      if (e.target.value === 'custom') { dates.hidden = false; dates.querySelector('input').focus(); return; }
+      if (e.target.value === 'custom') { dates.hidden = false; dates.classList.add('dirty'); dates.querySelector('input').focus(); return; }
       store.set('vista.analytics.range', e.target.value);
       go({ p: e.target.value, from: '', to: '' });
     } }, PRESETS.map(([k, label]) => h('option', { value: k, selected: k === range.preset }, label)));
@@ -1359,10 +1378,10 @@
       for (const [k] of EVENT_FIELDS) next[k] = String(fd.get(k) || '').trim();
       location.hash = link('events', params, next);
     } },
-    h('select', { class: 'select', name: 'kind', 'aria-label': 'Kind' }, [['', 'Every kind'], ['http', 'Requests'], ['auth', 'Sign-ins'], ['security', 'Security'], ['custom', 'Custom events']]
+    h('select', { class: 'select', name: 'kind', 'aria-label': 'Kind', onchange: (e) => e.target.form.requestSubmit() }, [['', 'Every kind'], ['http', 'Requests'], ['auth', 'Sign-ins'], ['security', 'Security'], ['custom', 'Custom events']]
       .map(([v, l]) => h('option', { value: v, selected: v === f.kind }, l))),
     EVENT_FIELDS.map(([k, l]) => h('input', { class: 'input short', name: k, placeholder: l, 'aria-label': l, value: f[k], maxlength: 128, pattern: '[A-Za-z0-9_.:\\-]+' })),
-    h('select', { class: 'select', name: 'order', 'aria-label': 'Order' }, h('option', { value: 'desc', selected: f.order === 'desc' }, 'Newest first'), h('option', { value: 'asc', selected: f.order === 'asc' }, 'Oldest first')),
+    h('select', { class: 'select', name: 'order', 'aria-label': 'Order', onchange: (e) => e.target.form.requestSubmit() }, h('option', { value: 'desc', selected: f.order === 'desc' }, 'Newest first'), h('option', { value: 'asc', selected: f.order === 'asc' }, 'Oldest first')),
     h('button', { class: 'btn', type: 'submit' }, 'Filter'));
     const chip = (label, key) => (f[key] ? h('span', { class: 'fchip on' }, label, h('a', { href: link('events', params, { ...f, [key]: '' }), class: 'chip-x', 'aria-label': `Remove the ${key} filter` }, '×')) : null);
     const list = pager(env.data, (cursor) => get('events', { ...query, cursor }).then((e) => e.data), (e) => eventRow(params, e), { noun: 'events', into: 'timeline' });
@@ -1529,6 +1548,6 @@
           d.categories_sampled_at ? h('div', { class: 'muted small' }, `Measured ${ago(d.categories_sampled_at)}`) : null)),
       samples.length > 1 ? [h('div', { class: 'eyebrow' }, 'Size, each day'),
         lineChart({ height: 140, series: [{ name: 'Database', color: '#20d58a', points: samples }], yMax: niceMax(Math.max(...samples.map((p) => p.v)) * 1.1),
-          axis: fmtBytes, tipFmt: fmtBytes, label: 'Tide\'s database size each day' })] : null);
+          axis: fmtBytes, tipFmt: fmtBytes, unit: 'day', label: 'Tide\'s database size each day' })] : null);
   }
 })();
