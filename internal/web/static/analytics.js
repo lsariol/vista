@@ -3,7 +3,7 @@
 // A visitor's address appears only on that visitor's own page: never in a list, chart, address, storage or message.
 (() => {
   const V = window.VistaUI;
-  const { h, s, icon, badge, kv, section, panelHead, heading, plural, ago, fmtTime, fmtFull, fmtCount, fmtBytes,
+  const { h, s, put, icon, badge, kv, section, panelHead, heading, plural, ago, fmtTime, fmtFull, fmtCount, fmtBytes,
     fmtSeconds, fmtPct, isNum, niceMax, lineChart, sortRows, sortHeader, store } = V;
 
   const PAGE = { id: 'analytics', label: 'Analytics', icon: 'chart', render, auto: true, ownRange: true, after: 'activity',
@@ -462,7 +462,7 @@
         h('a', { href: link('journeys', params, { project: p.id, traffic: 'browser' }) }, fmtCount(p.sessions_started))) },
       { key: 'e5', label: '5xx', num: true, title: 'Server errors', sort: (p) => p.responses_5xx, cell: (p) => h('td', { class: `num ${p.responses_5xx ? 'red' : ''}` }, fmtCount(p.responses_5xx)) },
     ];
-    const draw = () => wrap.replaceChildren(h('table', { class: 'table' }, h('thead', null, sortHeader('a-top', cols, draw)),
+    const draw = () => put(wrap, h('table', { class: 'table' }, h('thead', null, sortHeader('a-top', cols, draw)),
       h('tbody', null, sortRows('a-top', list, cols).map((p) => h('tr', null, cols.map((c) => c.cell(p)))))));
     if (list.length) draw();
     return h('article', { class: 'card panel' }, panelHead('◇', 'Projects', h('a', { href: link('projects', params) }, 'All projects')),
@@ -518,13 +518,13 @@
       for (const x of fresh) seen.add(x.id);
       count += fresh.length;
       body.append(...fresh.map(drawRows));
-      foot.replaceChildren(page.next_cursor ? h('button', { class: 'btn', type: 'button', 'data-fk': 'more', onclick: async (e) => {
+      put(foot, page.next_cursor ? h('button', { class: 'btn', type: 'button', 'data-fk': 'more', onclick: async (e) => {
         e.target.disabled = true;
         box.classList.add('paged'); // keep what's loaded: refreshes wait while it's open
         try {
           take(await loadMore(page.next_cursor));
         } catch (err) {
-          if (err.name !== 'AbortError') foot.replaceChildren(h('div', { class: 'error-box' }, err.message));
+          if (err.name !== 'AbortError') put(foot, h('div', { class: 'error-box' }, err.message));
         }
       } }, `Load more ${noun}`) : h('span', { class: 'muted' }, count ? `${plural(count, noun.replace(/s$/, ''), noun)}; that's all.` : ''));
     };
@@ -901,7 +901,7 @@
       { key: 'e5', label: '5xx', num: true, sort: (x) => x.stats.responses_5xx, cell: (x) => h('td', { class: `num ${x.stats.responses_5xx ? 'red' : ''}` }, fmtCount(x.stats.responses_5xx)) },
       { key: 'aliases', label: 'Also called', cell: (x) => h('td', { class: 'muted' }, x.project.aliases.join(', ') || '—') },
     ];
-    const draw = () => wrap.replaceChildren(h('table', { class: 'table' }, h('thead', null, sortHeader('a-projects', cols, draw)),
+    const draw = () => put(wrap, h('table', { class: 'table' }, h('thead', null, sortHeader('a-projects', cols, draw)),
       h('tbody', null, sortRows('a-projects', rows.slice().sort((a, b) => b.stats.requests - a.stats.requests), cols).map((x) => h('tr', null, cols.map((c) => c.cell(x)))))));
     draw();
     return [coverageBox(env, { what: 'Projects' }),
@@ -1093,7 +1093,7 @@
         cell: (x) => h('td', { class: 'num' }, isNum(x.edge_estimated_requests) ? `≈ ${fmtCount(x.edge_estimated_requests)}` : '—') },
       { key: 'last', label: 'Last seen', num: true, sort: (x) => Date.parse(x.last_seen), cell: (x) => h('td', { class: 'num', title: fmtFull(x.last_seen) }, ago(x.last_seen)) },
     ];
-    const draw = () => wrap.replaceChildren(h('table', { class: 'table' }, h('thead', null, sortHeader('a-agents', cols, draw)),
+    const draw = () => put(wrap, h('table', { class: 'table' }, h('thead', null, sortHeader('a-agents', cols, draw)),
       h('tbody', null, sortRows('a-agents', d.agents, cols).map((x) => h('tr', null, cols.map((c) => c.cell(x)))))));
     if (d.agents.length) draw();
     return [
