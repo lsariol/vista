@@ -137,6 +137,7 @@ func TestAnalyticsReadsTide(t *testing.T) {
 		"/api/v1/analytics/agents?category=ai&bucket=hour":                                         `"unidentified":[{"name":"ExampleBot","count":1}]`,
 		"/api/v1/analytics/agents/gptbot?verification=failed":                                      `"verifiable":true`,
 		"/api/v1/analytics/catalog":                                                                `"verification_lists"`,
+		"/api/v1/analytics/hosts?project=example-site&bucket=day":                                  `"edge_coverage"`,
 		"/api/v1/analytics/projects":                                                               `"example-web"`,
 		"/api/v1/analytics/projects/personal-site":                                                 `"custom_events":[]`,
 		"/api/v1/analytics/visitors?limit=50":                                                      `"label":"Visitor #307E…"`,
@@ -168,6 +169,7 @@ func TestAnalyticsReadsTide(t *testing.T) {
 		"/v1/traffic?traffic=automated&verification=verified",
 		"/v1/agents?bucket=hour&category=ai",
 		"/v1/agents/gptbot?verification=failed",
+		"/v1/hosts?bucket=day&project=example-site",
 	} {
 		if !strings.Contains(asked, want) {
 			t.Errorf("Tide wasn't asked %s; asked:\n%s", want, asked)
@@ -187,7 +189,7 @@ func TestNoAddressOutsideVisitorDetail(t *testing.T) {
 	h, _ := newTideHandler(t)
 	for _, path := range []string{"overview", "traffic", "projects", "projects/personal-site", "visitors", "sessions",
 		"sessions/c027a892971bf869a36b3316ce5c3516", "events", "referrals", "transitions", "security", "sources", "storage", "status",
-		"agents", "agents/gptbot", "catalog"} {
+		"agents", "agents/gptbot", "catalog", "hosts"} {
 		rec := get(h, "/api/v1/analytics/"+path)
 		if m := ipShaped.FindString(rec.Body.String()); m != "" {
 			t.Errorf("%s shows %q", path, m)
@@ -292,8 +294,7 @@ func TestAnalyticsParamsMatchTide(t *testing.T) {
 		}
 	}
 	for p := range doc.Paths {
-		// /v1/hosts is operational traffic, read by the source package for the Spark page and project panels.
-		if strings.HasPrefix(p, "/v1/") && p != "/v1/openapi.json" && p != "/v1/hosts" && !served[p] {
+		if strings.HasPrefix(p, "/v1/") && p != "/v1/openapi.json" && !served[p] {
 			t.Errorf("Tide serves %s, which Vista doesn't read", p)
 		}
 	}

@@ -349,11 +349,12 @@
   async function viewOverview({ params, range, get }) {
     const project = params.get('project') || '';
     const prevRange = { from: range.from - range.span, to: range.from };
-    const [ov, tr, st, prev] = await Promise.all([
+    const [ov, tr, st, prev, ag] = await Promise.all([
       get('overview', { project, bucket: range.bucket }),
       soft(get('transitions', { project })),
       soft(get('status', {}, { noRange: true })),
       params.get('cmp') === '1' ? soft(get('overview', { project, bucket: range.bucket, from: iso(prevRange.from), to: iso(prevRange.to) })) : Promise.resolve(null),
+      soft(get('agents', { project, bucket: range.bucket })),
     ]);
     V.setUpdated(ov.generated_at);
     const d = ov.data, en = d.engagement, au = d.automated;
@@ -380,7 +381,7 @@
       coverageBox(ov, { what: 'Overview' }),
       tiles,
       trendHost, others,
-      h('div', { class: 'grid grid-3' }, engagementCard(params, en), classesCard(d.traffic_classes, d.requests.current), automatedCard(params, au)),
+      h('div', { class: 'grid grid-3' }, engagementCard(params, en), classesCard(d.traffic_classes, d.requests.current), automatedCard(params, au, ag)),
       h('div', { class: 'grid grid-2-1' }, topProjectsCard(params, d.top_projects, d.requests.current), flowCard(params, tr, { compact: true })),
       h('div', { class: 'grid grid-3' },
         h('article', { class: 'card panel' }, panelHead('◎', 'Referrers', h('a', { href: link('acquisition', params) }, 'Acquisition')),
@@ -418,14 +419,21 @@
       h('p', { class: 'note' }, 'From the User-Agent each request declared. Automated clients name themselves; other clients are neither browsers nor known bots; unknown requests logged no User-Agent.'));
   }
 
-  // automatedCard is the busiest agents and how many of their requests were verified.
-  function automatedCard(params, au) {
-    const v = [['Verified', au.verified_requests, 't-healthy'], ['Failed verification', au.failed_verification_requests, au.failed_verification_requests ? 't-degraded' : ''],
-      ['Unidentified bots', au.unidentified_requests, '']];
+  // automatedCard is the busiest agents and their requests by verification: every category, as the Automated view has them.
+  function automatedCard(params, au, ag) {
+    // Tide's overview carries no unverified count, so the categories come from its agents answer for the same range.
+    const vc = ag && ag.value ? ag.value.data.verification : null;
+    const v = vc
+      ? [['Verified', vc.verified, 't-healthy', 'verified'], ['Failed verification', vc.failed, vc.failed ? 't-degraded' : '', 'failed'],
+        ['Unverified', vc.unverified, '', 'unverified'], ['Unidentified bots', vc.unidentified, '']]
+      : [['Verified', au.verified_requests, 't-healthy', 'verified'], ['Failed verification', au.failed_verification_requests, au.failed_verification_requests ? 't-degraded' : '', 'failed'],
+        ['Unidentified bots', au.unidentified_requests, '']];
     return h('article', { class: 'card panel' }, panelHead('◇', 'Automated agents', h('a', { href: link('agents', params) }, 'Automated')),
       au.top_agents.length ? bars(au.top_agents.map((a) => ({ name: a.name, count: a.requests, id: a.id })), { max: 6, hrefFor: (x) => link(`agents/${encodeURIComponent(x.id)}`, params) })
         : h('div', { class: 'empty' }, 'No named agent in this range.'),
-      h('div', { class: 'section-gap' }, v.map(([label, n, cls]) => kv(label, h('span', { class: cls }, fmtCount(n))))),
+      h('div', { class: 'section-gap' }, v.map(([label, n, cls, key]) => kv(key ? h('a', { href: link('agents', params, { verification: key }) }, label) : label,
+        h('span', { class: cls }, fmtCount(n))))),
+      !vc ? h('p', { class: 'note t-degraded' }, `Unverified requests couldn't be read${ag && ag.err ? `: ${ag.err.message}` : ''}; the Automated view has them.`) : null,
       h('p', { class: 'note' }, `${plural(au.agents, 'named agent', 'named agents')}. An agent is named by its User-Agent, which anyone can copy; verified means its address is on the operator's published list.`));
   }
 
@@ -883,22 +891,40 @@
 
   // ---------- Projects ----------
 
-  async function viewProjects({ params, get }) {
-    const env = await get('projects');
+  // notLogged is the projects Tide has never read a request line for, from its traffic per host:
+  // their origin figures are unknown, not zero, though Cloudflare may still estimate their edge.
+  function notLogged(hosts) {
+    const m = new Map();
+    if (hosts && hosts.value) for (const p of hosts.value.data.projects) if (p.origin === null) m.set(p.id, p);
+    return m;
+  }
+  const NOT_LOGGED = 'Tide has never read a request line for this project\'s sites, so its origin figures are unknown, not zero';
+
+  async function viewProjects({ params, range, get }) {
+    const [env, hosts] = await Promise.all([get('projects'), soft(get('hosts', { bucket: range.bucket }))]);
     V.setUpdated(env.generated_at);
     const rows = env.data;
+    const off = notLogged(hosts);
     const total = rows.reduce((n, x) => n + x.stats.requests, 0);
     const wrap = h('div', { class: 'scroll-x' });
+    // stat is a count from the origin, or unknown for a project that isn't logged there.
+    const stat = (key, cls) => ({ num: true, sort: (x) => (off.has(x.project.id) ? null : x.stats[key]),
+      cell: (x) => (off.has(x.project.id) ? h('td', { class: 'num' }, h('span', { class: 'muted', title: NOT_LOGGED }, '—'))
+        : h('td', { class: `num ${cls && cls(x) ? cls(x) : ''}` }, fmtCount(x.stats[key]))) });
     const cols = [
       { key: 'name', label: 'Project', sort: (x) => x.project.name, cell: (x) => h('td', { class: 'name-cell' },
-        h('a', { href: link(`projects/${encodeURIComponent(x.project.id)}`, params) }, x.project.name), h('div', { class: 'cov' }, x.project.hosts.join(', ') || 'no hosts')) },
-      { key: 'requests', label: 'Requests', num: true, sort: (x) => x.stats.requests, cell: (x) => h('td', { class: 'num' }, fmtCount(x.stats.requests),
-        total ? h('div', { class: 'mini-bar' }, h('span', { style: { width: `${Math.max(1, x.stats.requests / total * 100)}%` } })) : null) },
-      { key: 'auto', label: 'Automated', num: true, sort: (x) => x.stats.automated_requests, cell: (x) => h('td', { class: 'num' }, fmtCount(x.stats.automated_requests)) },
-      { key: 'pv', label: 'Page views', num: true, title: 'Browsers only', sort: (x) => x.stats.page_views, cell: (x) => h('td', { class: 'num' }, fmtCount(x.stats.page_views)) },
-      { key: 'visitors', label: 'Visitors', num: true, title: 'Browsers only', sort: (x) => x.stats.visitors, cell: (x) => h('td', { class: 'num' }, fmtCount(x.stats.visitors)) },
-      { key: 'sessions', label: 'Sessions', num: true, title: 'Browsers only', sort: (x) => x.stats.sessions_started, cell: (x) => h('td', { class: 'num' }, fmtCount(x.stats.sessions_started)) },
-      { key: 'e5', label: '5xx', num: true, sort: (x) => x.stats.responses_5xx, cell: (x) => h('td', { class: `num ${x.stats.responses_5xx ? 'red' : ''}` }, fmtCount(x.stats.responses_5xx)) },
+        h('a', { href: link(`projects/${encodeURIComponent(x.project.id)}`, params) }, x.project.name), h('div', { class: 'cov' }, x.project.hosts.join(', ') || 'no hosts'),
+        off.has(x.project.id) ? h('div', { class: 'cov', title: NOT_LOGGED }, h('span', { class: 'chip tiny' }, 'not logged at the origin'),
+          off.get(x.project.id).edge ? ` ≈ ${fmtCount(off.get(x.project.id).edge.requests)} requests at the edge` : '') : null) },
+      { key: 'requests', label: 'Requests', num: true, sort: (x) => (off.has(x.project.id) ? null : x.stats.requests), cell: (x) => (off.has(x.project.id)
+        ? h('td', { class: 'num' }, h('span', { class: 'muted', title: NOT_LOGGED }, '—'))
+        : h('td', { class: 'num' }, fmtCount(x.stats.requests),
+          total ? h('div', { class: 'mini-bar' }, h('span', { style: { width: `${Math.max(1, x.stats.requests / total * 100)}%` } })) : null)) },
+      { key: 'auto', label: 'Automated', ...stat('automated_requests') },
+      { key: 'pv', label: 'Page views', title: 'Browsers only', ...stat('page_views') },
+      { key: 'visitors', label: 'Visitors', title: 'Browsers only', ...stat('visitors') },
+      { key: 'sessions', label: 'Sessions', title: 'Browsers only', ...stat('sessions_started') },
+      { key: 'e5', label: '5xx', title: 'Server errors at the origin', ...stat('responses_5xx', (x) => (x.stats.responses_5xx ? 'red' : '')) },
       { key: 'aliases', label: 'Also called', cell: (x) => h('td', { class: 'muted' }, x.project.aliases.join(', ') || '—') },
     ];
     const draw = () => put(wrap, h('table', { class: 'table' }, h('thead', null, sortHeader('a-projects', cols, draw)),
@@ -906,19 +932,22 @@
     draw();
     return [coverageBox(env, { what: 'Projects' }),
       h('article', { class: 'card panel' }, panelHead('◇', 'Projects Tide counts'), rows.length ? wrap : h('div', { class: 'empty' }, 'Tide counts no project yet.'),
-        h('p', { class: 'note' }, 'Requests count every client; page views, visitors and sessions count browsers only. ',
-          'A site is counted once it logs its requests in the standard format. A project not listed here isn\'t instrumented: that\'s unknown, not zero traffic.'))];
+        h('p', { class: 'note' }, 'Figures at the origin: requests count every client; page views, visitors and sessions count browsers only. ',
+          'A site is counted once it logs its requests in the standard format. “Not logged at the origin” and a project not listed here mean unknown, not zero traffic.',
+          hosts.err ? ` Which projects aren't logged couldn't be read: ${hosts.err.message}` : ''))];
   }
 
   async function viewProject({ params, arg, range, get }) {
     const cmp = params.get('vs') || '';
-    const [env, ov, other] = await Promise.all([
+    const [env, ov, other, hosts] = await Promise.all([
       get(`projects/${encodeURIComponent(arg)}`, { bucket: range.bucket }),
       soft(get('overview', { project: arg })),
       cmp ? soft(get(`projects/${encodeURIComponent(cmp)}`)) : Promise.resolve(null),
+      soft(get('hosts', { project: arg, bucket: range.bucket })),
     ]);
     V.setUpdated(env.generated_at);
     const p = env.data.project, st = env.data.stats, t = env.data.traffic;
+    if (notLogged(hosts).has(p.id)) return viewProjectNotLogged(params, env, range);
     const o = ov.value ? ov.value.data : null;
     const others = [...names.entries()].filter(([id]) => id !== p.id);
     const compareSel = h('select', { class: 'select', 'aria-label': 'Compare with another project', onchange: (e) => {
@@ -968,6 +997,25 @@
         h('article', { class: 'card panel' }, panelHead('▤', 'Top pages and routes'), routesTable(params, t.top_routes)),
         h('article', { class: 'card panel' }, panelHead('◎', 'Browsers'), bars(t.audience.browsers), h('div', { class: 'eyebrow section-gap' }, 'Countries'), bars(t.audience.countries))),
       edgeCard(params, env, t.edge, range),
+    ];
+  }
+
+  // viewProjectNotLogged is a project Tide has never read a request line for: only the edge's estimate is known.
+  function viewProjectNotLogged(params, env, range) {
+    const p = env.data.project;
+    return [
+      coverageBox(env, { what: p.name }),
+      h('article', { class: 'card panel summary' }, panelHead('◇', p.name),
+        h('div', { class: 'kv-grid' }, kv('ID', h('span', { class: 'mono' }, p.id)), kv('Also called', p.aliases.join(', ') || '—'),
+          kv('Hosts', p.hosts.join(', ') || '—'), kv('Services', p.services.join(', ') || '—')),
+        h('div', { class: 'quick-links' },
+          h('a', { class: 'btn', href: V.hashFor('projects', { project: p.aliases[0] || p.id }) }, icon('box', 15), 'Status and deploys'),
+          h('a', { class: 'btn', href: V.hashFor('logs', { project: p.aliases[0] || p.id, range: '24h' }) }, icon('logs', 15), 'Logs'))),
+      h('div', { class: 'banner info', role: 'note' }, h('span', { class: 'banner-ico' }, icon('alert', 18)),
+        h('div', { class: 'banner-body' }, h('strong', null, 'Not logged at the origin. '),
+          `Tide has never read a request line for ${p.hosts.join(', ') || 'its sites'}, so its requests, visitors, sessions and server errors at the origin are unknown, not zero. `,
+          'A site is counted once it logs its requests in the standard format. Cloudflare\'s estimate at the edge is below.')),
+      edgeCard(params, env, env.data.traffic.edge, range),
     ];
   }
 
