@@ -171,6 +171,24 @@ func TestAssetsVersioned(t *testing.T) {
 	}
 }
 
+// TestPagesReplaceThroughPut keeps every DOM replacement going through put. replaceChildren turns
+// a list into "[object HTMLDivElement],…" and null into "null", which is how both once reached the page.
+func TestPagesReplaceThroughPut(t *testing.T) {
+	for _, name := range []string{"app.js", "analytics.js"} {
+		b, err := static.ReadFile("static/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 0
+		if name == "app.js" {
+			want = 1 // put itself
+		}
+		if n := strings.Count(string(b), ".replaceChildren("); n != want {
+			t.Errorf("%s calls replaceChildren %d times; use put instead", name, n-want)
+		}
+	}
+}
+
 // TestBuildFollowsFiles changes the build whenever a file changes.
 func TestBuildFollowsFiles(t *testing.T) {
 	page := func(js string) *assets {

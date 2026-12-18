@@ -75,6 +75,12 @@
       el.append(k instanceof Node ? k : String(k));
     }
   }
+  // put replaces el's children as add appends them: values as text, nested lists flattened, null and false left out.
+  function put(el, ...kids) {
+    el.replaceChildren();
+    add(el, kids);
+    return el;
+  }
   // Only links inside Vista are made from data.
   const safeHref = (v) => (String(v).startsWith('#/') ? String(v) : '#/');
 
@@ -268,7 +274,7 @@
 
   // buildNav draws the page links.
   function buildNav() {
-    $('#nav').replaceChildren(...PAGES.map((p) => h('a', { href: `#/${p.id}`, 'data-page': p.id },
+    put($('#nav'), ...PAGES.map((p) => h('a', { href: `#/${p.id}`, 'data-page': p.id },
       h('span', { class: 'nav-ico', 'aria-hidden': 'true' }, icon(p.icon)),
       h('span', { class: 'nav-label' }, p.label),
       p.id === 'overview' ? h('span', { class: 'nav-count', id: 'navCount', hidden: true }) : null)));
@@ -294,7 +300,7 @@
     state.pageTitle = page.id === 'overview' ? 'Vista' : `${page.label} · Vista`;
     setTitle();
     const target = $('#page');
-    if (!quiet) target.replaceChildren(skeleton());
+    if (!quiet) put(target, skeleton());
     $('#refresh').classList.add('busy');
     let nodes;
     try {
@@ -315,7 +321,7 @@
     state.routedAt = Date.now();
     const y = window.scrollY;
     const focused = quiet ? focusKey(document.activeElement) : null;
-    target.replaceChildren(...[nodes].flat(Infinity).filter(Boolean));
+    put(target, ...[nodes].flat(Infinity).filter(Boolean));
     if (quiet) {
       window.scrollTo(0, y);
       if (focused) refocus(focused);
@@ -603,14 +609,14 @@
       const near = markers.filter((m) => Math.abs(X(m.t) - px) < 6);
       for (const m of near) rows.push(h('div', { style: { color: m.color } }, m.label));
       for (const sh of shades) if (base[best].t >= sh.from && base[best].t < sh.to) rows.push(h('div', { class: 'muted' }, sh.label));
-      tip.replaceChildren(...rows);
+      put(tip, ...rows);
       tip.hidden = false;
       const left = Math.min(Math.max(px + 12, 0), W - 190);
       tip.style.left = `${left}px`;
       tip.style.top = `${y0}px`;
     });
     hit.addEventListener('mouseleave', () => { tip.hidden = true; cross.setAttribute('opacity', 0); });
-    wrap.replaceChildren(svg, tip);
+    put(wrap, svg, tip);
   }
 
   // niceMax rounds a chart's top up to 1, 2, 2.5 or 5 times a power of ten.
@@ -846,7 +852,7 @@
     const wrap = h('div', { class: 'scroll-x' });
     const draw = () => {
       const rows = sortRows('traffic', t.hosts.slice().sort((a, b) => edgeReq(b) - edgeReq(a) || (b.origin ? b.origin.requests : -1) - (a.origin ? a.origin.requests : -1)), cols);
-      wrap.replaceChildren(h('table', { class: 'table' }, h('thead', null, sortHeader('traffic', cols, draw)),
+      put(wrap, h('table', { class: 'table' }, h('thead', null, sortHeader('traffic', cols, draw)),
         h('tbody', null, rows.map((x) => h('tr', null, cols.map((c) => c.cell(x)))))));
     };
     if (t.hosts.length) draw();
@@ -886,7 +892,7 @@
     ];
     const draw = () => {
       const rows = sortRows('logvol', sources.slice().sort((a, b) => b.lines - a.lines), cols);
-      wrap.replaceChildren(h('table', { class: 'table' }, h('thead', null, sortHeader('logvol', cols, draw)),
+      put(wrap, h('table', { class: 'table' }, h('thead', null, sortHeader('logvol', cols, draw)),
         h('tbody', null, rows.map((x) => h('tr', { class: x.project ? 'clickable' : '', onclick: x.project ? () => openProject(x.project) : null }, cols.map((c) => c.cell(x)))))));
     };
     draw();
@@ -994,7 +1000,7 @@
       const m = by[state.topBy];
       const list = (ctrs || []).map((c) => ({ c, v: m.value(c) })).filter((x) => isNum(x.v)).sort((a, b) => b.v - a.v).slice(0, 5);
       const max = list.length ? list[0].v : 1;
-      body.replaceChildren(...(list.length ? list.map(({ c, v }) => h('div', { class: 'top-row', title: `${c.project}/${c.service}` },
+      put(body, ...(list.length ? list.map(({ c, v }) => h('div', { class: 'top-row', title: `${c.project}/${c.service}` },
         h('button', { class: 'link-btn top-name', type: 'button', onclick: () => openProject(c.project) }, c.name || c.service),
         h('div', { class: 'bar-track' }, h('div', { class: 'bar-fill', style: { width: `${Math.max(2, v / max * 100)}%` } })),
         h('span', { class: 'bar-value' }, m.fmt(v))))
@@ -1040,7 +1046,7 @@
       rows = rows.sort((a, b) => health(a) - health(b) || (cpuShare(b, cores) || 0) - (cpuShare(a, cores) || 0));
       rows = sortRows('containers', rows, cols);
       count.textContent = ctrs ? plural(rows.length, 'container', 'containers') : '';
-      wrap.replaceChildren(h('table', { class: 'table containers' }, h('thead', null, sortHeader('containers', cols, draw)),
+      put(wrap, h('table', { class: 'table containers' }, h('thead', null, sortHeader('containers', cols, draw)),
         h('tbody', null, rows.length ? rows.map((c) => h('tr', { class: 'clickable', tabindex: 0, title: `Open ${c.project}`,
           onclick: () => openProject(c.project), onkeydown: (e) => { if (e.key === 'Enter') openProject(c.project); } }, cols.map((col) => col.cell(c))))
           : h('tr', null, h('td', { colspan: cols.length, class: 'empty' }, ctrs ? 'No containers match.' : 'Sonar can\'t be read.')))));
@@ -1230,7 +1236,7 @@
       } else {
         body = sortRows(id, rows, cols).map(tr);
       }
-      wrap.replaceChildren(h('table', { class: 'table projects' }, h('thead', null, sortHeader(id, cols, draw)), h('tbody', null, body)));
+      put(wrap, h('table', { class: 'table projects' }, h('thead', null, sortHeader(id, cols, draw)), h('tbody', null, body)));
     };
     draw();
     return h('article', { class: 'card panel' },
@@ -1246,12 +1252,12 @@
     const chipsHost = h('div', { class: 'chip-filter', role: 'group', 'aria-label': 'Show projects by state' });
     const draw = () => {
       const q = state.projectFilter.trim().toLowerCase();
-      tableHost.replaceChildren(projectsTable(o.projects, {
+      put(tableHost, projectsTable(o.projects, {
         grouped: true,
         filter: (p) => p.name.toLowerCase().includes(q) && (state.projectStatus === 'all' || p.state === state.projectStatus),
       }));
       const t = o.totals;
-      chipsHost.replaceChildren(...[['all', 'All', t.total], ['down', 'Down', t.down], ['degraded', 'Degraded', t.degraded],
+      put(chipsHost, ...[['all', 'All', t.total], ['down', 'Down', t.down], ['degraded', 'Degraded', t.degraded],
         ['updating', 'Updating', t.updating], ['unknown', 'Unknown', t.unknown], ['healthy', 'Healthy', t.healthy]]
         .filter(([k, , n]) => k === 'all' || n || state.projectStatus === k)
         .map(([k, label, n]) => h('button', { type: 'button', class: `fchip${state.projectStatus === k ? ' on' : ''}`, 'aria-pressed': String(state.projectStatus === k),
@@ -1283,19 +1289,19 @@
     const back = $('#drawerBackdrop');
     $('#drawerName').textContent = name;
     const content = $('#drawerContent');
-    content.replaceChildren(h('div', { class: 'loading' }, 'Loading…'));
+    put(content, h('div', { class: 'loading' }, 'Loading…'));
     back.hidden = false;
     $('#drawerClose').focus();
     let o = state.overview;
     try {
       if (!o) o = await loadOverview();
     } catch (err) {
-      content.replaceChildren(h('div', { class: 'error-box' }, err.message));
+      put(content, h('div', { class: 'error-box' }, err.message));
       return;
     }
     const p = o.projects.find((x) => x.name === name);
     if (!p) {
-      content.replaceChildren(h('div', { class: 'empty' }, `Sonar doesn't report a project called “${name}”.`));
+      put(content, h('div', { class: 'empty' }, `Sonar doesn't report a project called “${name}”.`));
       return;
     }
     const errorsHost = h('div', null, h('div', { class: 'loading' }, 'Loading errors…'));
@@ -1305,9 +1311,8 @@
     const days = p.days.filter((d) => d.state !== 'no_data');
     const downDays = p.days.filter((d) => d.down_minutes > 0).length;
     const range = rangeLabel(state.range).toLowerCase();
-    // add skips sections that have nothing to show; replaceChildren would print "null".
-    content.replaceChildren();
-    add(content, [
+    // put leaves out sections that have nothing to show.
+    put(content, [
       h('div', { class: 'card summary' },
         h('div', { class: 'list-row' },
           h('div', null, projectBadge(p),
@@ -1367,12 +1372,12 @@
     loadUsage(name, usageHost);
     try {
       const page = await api(`/api/v1/logs?${new URLSearchParams({ project: name, level: 'error', range: '24h', limit: '8' })}`);
-      errorsHost.replaceChildren(page.records.length
+      put(errorsHost, page.records.length
         ? [h('div', { class: 'logs' }, page.records.map((r) => logRow(r, { compact: true }))),
           h('div', { class: 'pager' }, h('a', { href: hashFor('logs', { project: name, level: 'error', range: '24h' }) }, 'All errors in Logs'))]
         : h('div', { class: 'card muted' }, 'No error lines in the last 24 hours.'));
     } catch (err) {
-      errorsHost.replaceChildren(h('div', { class: 'card muted' }, err.message));
+      put(errorsHost, h('div', { class: 'card muted' }, err.message));
     }
   }
 
@@ -1448,27 +1453,27 @@
   async function loadUsage(name, host) {
     try {
       const u = await api(`/api/v1/projects/${encodeURIComponent(name)}/usage?range=${encodeURIComponent(state.range)}`);
-      if (!u.services.length) { host.replaceChildren(h('div', { class: 'card muted' }, 'Sonar has no measurements for it in this range.')); return; }
+      if (!u.services.length) { put(host, h('div', { class: 'card muted' }, 'Sonar has no measurements for it in this range.')); return; }
       const palette = ['#30a7ff', '#ae75fc', '#20d58a', '#ffbe45', '#fc526b', '#27d3d3'];
       const series = (fn) => u.services.map((sv, i) => ({ name: sv.service, color: palette[i % palette.length], points: sv.points.map((p) => ({ t: Date.parse(p.t), v: fn(p) })) }));
       const cpu = series((p) => (p.cpu_cores ? p.cpu_cores.avg * 100 : null));
       const mem = series((p) => (p.memory_bytes ? p.memory_bytes.avg : null));
       const peak = (ss) => Math.max(0, ...ss.flatMap((x) => x.points.map((p) => p.v || 0)));
       if (!peak(cpu) && !peak(mem)) {
-        host.replaceChildren(h('div', { class: 'card muted' }, "No CPU or memory use in this range: its containers weren't running, or Sonar couldn't measure them."));
+        put(host, h('div', { class: 'card muted' }, "No CPU or memory use in this range: its containers weren't running, or Sonar couldn't measure them."));
         return;
       }
       const cpuTop = niceMax(Math.max(peak(cpu) * 1.15, 0.1)), memTop = niceMax(Math.max(peak(mem) * 1.15, 1 << 20));
       const opts = { height: 130, from: Date.parse(u.from), to: Date.parse(u.to) };
       const cpuAxis = (v) => fmtPct(v, cpuTop < 1 ? 2 : cpuTop < 10 ? 1 : 0);
-      host.replaceChildren(h('div', { class: 'card' },
+      put(host, h('div', { class: 'card' },
         h('div', { class: 'eyebrow' }, 'CPU, share of one core'),
         lineChart({ ...opts, series: cpu, yMax: cpuTop, label: `${name} CPU`, axis: cpuAxis, tipFmt: (v) => fmtPct(v, cpuTop < 1 ? 2 : 1) }),
         h('div', { class: 'eyebrow' }, 'Memory'),
         lineChart({ ...opts, series: mem, yMax: memTop, label: `${name} memory`, axis: fmtBytes, tipFmt: fmtBytes }),
         h('div', { class: 'legend' }, cpu.map((x) => h('span', null, h('i', { style: { background: x.color } }), x.name)))));
     } catch (err) {
-      host.replaceChildren(h('div', { class: 'card muted' }, err.message));
+      put(host, h('div', { class: 'card muted' }, err.message));
     }
   }
 
@@ -1480,7 +1485,7 @@
     try {
       const env = await api(`/api/v1/analytics/projects/${encodeURIComponent(name)}?${qs}`);
       const st = env.data.stats;
-      host.replaceChildren(h('div', { class: 'card' },
+      put(host, h('div', { class: 'card' },
         kv('Requests', fmtCount(st.requests)), kv('Automated requests', fmtCount(st.automated_requests)),
         kv('Page views, browsers', fmtCount(st.page_views)), kv('Visitors, browsers', fmtCount(st.visitors)),
         kv('Sessions started, browsers', fmtCount(st.sessions_started)), kv('Server errors', h('span', { class: st.responses_5xx ? 'red' : '' }, fmtCount(st.responses_5xx))),
@@ -1490,7 +1495,7 @@
     } catch (err) {
       const text = err.status === 404 ? `Not instrumented: Tide doesn't count ${name}. A site is counted once it logs its requests through blackboxlog.`
         : err.code === 'not_connected' ? 'Tide isn\'t connected, so visitors aren\'t shown.' : err.message;
-      host.replaceChildren(h('div', { class: 'card muted' }, text));
+      put(host, h('div', { class: 'card muted' }, text));
     }
   }
 
@@ -1499,7 +1504,7 @@
     try {
       const { releases } = await api(`/api/v1/projects/${encodeURIComponent(name)}/releases`);
       if (!releases.length) return;
-      host.replaceChildren(h('h3', null, 'Releases'), h('div', { class: 'card' }, releases.slice(0, 8).map((r) => h('div', { class: 'list-row' },
+      put(host, h('h3', null, 'Releases'), h('div', { class: 'card' }, releases.slice(0, 8).map((r) => h('div', { class: 'list-row' },
         h('div', { class: 'list-main' }, h('span', { class: 'mono' }, r.tag), r.note ? h('small', null, r.note) : null),
         h('div', { class: 'attn-meta' }, r.status, h('div', { title: fmtFull(r.published_at || r.created_at) }, ago(r.published_at || r.created_at)))))));
     } catch {
@@ -1651,7 +1656,7 @@
         const t = start + (n * step) * k / ticks;
         svg.append(s('text', { x: pad.l + (W - pad.l - pad.r) * k / ticks, y: H - 5, 'text-anchor': k === 0 ? 'start' : k === ticks ? 'end' : 'middle' }, tickLabel(t, n * step)));
       }
-      wrap.replaceChildren(svg);
+      put(wrap, svg);
     };
     let lastW = 0;
     const ro = new ResizeObserver(() => {
@@ -1676,14 +1681,14 @@
       box.append(h('div', { class: 'loading' }, 'Loading steps…'));
       try {
         const d = await api(`/api/v1/deployments/${id}`);
-        box.replaceChildren(...d.steps.map((st) => h('div', { class: 'step' },
+        put(box, ...d.steps.map((st) => h('div', { class: 'step' },
           h('div', { class: 'list-row' }, h('span', { class: 'mono' }, st.step),
             h('span', null, badge(st.status === 'succeeded' ? 'healthy' : st.status === 'failed' ? 'down' : 'unknown', st.status), ' ',
               h('span', { class: 'muted' }, fmtSeconds((toDate(st.finished_at) - toDate(st.started_at)) / 1000)))),
           st.status === 'failed' && st.log ? h('pre', { class: 'step-log' }, st.log) : null)));
-        if (!d.steps.length) box.replaceChildren(h('div', { class: 'muted' }, 'Lighthouse recorded no steps for this deploy.'));
+        if (!d.steps.length) put(box, h('div', { class: 'muted' }, 'Lighthouse recorded no steps for this deploy.'));
       } catch (err) {
-        box.replaceChildren(h('div', { class: 'muted' }, err.message));
+        put(box, h('div', { class: 'muted' }, err.message));
       }
     } }, 'Steps');
     return [btn, box];
@@ -1759,13 +1764,13 @@
       count += res.records.length;
       results.append(...res.records.map((r) => logRow(r)));
       summary.textContent = `${plural(count, 'line', 'lines')}, newest first${res.unknown_left_out ? ` · ${res.unknown_left_out} lines without a level left out` : ''}`;
-      footer.replaceChildren(res.next_cursor
+      put(footer, res.next_cursor
         ? h('button', { class: 'btn', type: 'button', onclick: async (e) => {
           e.target.disabled = true;
-          try { await loadPage(res.next_cursor); } catch (err) { footer.replaceChildren(h('div', { class: 'error-box' }, err.message)); }
+          try { await loadPage(res.next_cursor); } catch (err) { put(footer, h('div', { class: 'error-box' }, err.message)); }
         } }, 'Load older lines')
         : (count ? h('span', { class: 'muted' }, 'End of the results.') : null));
-      if (!count) results.replaceChildren(h('div', { class: 'empty' }, 'No lines match.'));
+      if (!count) put(results, h('div', { class: 'empty' }, 'No lines match.'));
     };
     try {
       await loadPage('');
@@ -1829,12 +1834,12 @@
       h('div', { class: 'log-actions' },
         h('button', { class: 'link-btn', type: 'button', onclick: async (e) => {
           e.target.disabled = true;
-          ctx.replaceChildren(h('div', { class: 'loading' }, 'Loading…'));
+          put(ctx, h('div', { class: 'loading' }, 'Loading…'));
           try {
             const c = await api(`/api/v1/logs/${r.id}/context?before=20&after=20`);
-            ctx.replaceChildren(h('div', { class: 'logs' }, c.records.map((x) => logRow(x, { target: x.id === c.target }))));
+            put(ctx, h('div', { class: 'logs' }, c.records.map((x) => logRow(x, { target: x.id === c.target }))));
           } catch (err) {
-            ctx.replaceChildren(h('div', { class: 'error-box' }, err.message));
+            put(ctx, h('div', { class: 'error-box' }, err.message));
           }
         } }, 'Show the lines around it'),
         h('a', { href: hashFor('logs', { around: r.id }) }, 'Link to this line'),
@@ -1993,7 +1998,7 @@
   }
   // The helpers other scripts build their pages with.
   window.VistaUI = Object.freeze({
-    h, s, add, icon, iconFor, api, badge, kv, section, panelHead, heading, tile, lineChart, sparkArea, niceMax, segments,
+    h, s, add, put, icon, iconFor, api, badge, kv, section, panelHead, heading, tile, lineChart, sparkArea, niceMax, segments,
     sortRows, sortHeader, hashFor, parseHash, setUpdated, openProject, registerPage, plural, ago, fmtTime, fmtFull, fmtCount,
     fmtBytes, fmtSeconds, fmtDuration, fmtPct, isNum, COLORS, LABEL, state, store,
   });
