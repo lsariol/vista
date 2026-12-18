@@ -939,7 +939,7 @@
       { key: 'name', label: 'Project', sort: (x) => x.project.name, cell: (x) => h('td', { class: 'name-cell' },
         h('a', { href: link(`projects/${encodeURIComponent(x.project.id)}`, params) }, x.project.name), h('div', { class: 'cov' }, x.project.hosts.join(', ') || 'no hosts'),
         off.has(x.project.id) ? h('div', { class: 'cov', title: NOT_LOGGED }, h('span', { class: 'chip tiny' }, 'not logged at the origin'),
-          off.get(x.project.id).edge ? ` ≈ ${fmtCount(off.get(x.project.id).edge.requests)} requests at the edge` : '') : null) },
+          off.get(x.project.id).edge ? h('span', { title: 'Every request Cloudflare estimates for its sites, excluded and imported hours included, as on the Spark page' }, ` ≈ ${fmtCount(off.get(x.project.id).edge.requests)} requests at the edge, unfiltered`) : '') : null) },
       { key: 'requests', label: 'Requests', num: true, sort: (x) => (off.has(x.project.id) ? null : x.stats.requests), cell: (x) => (off.has(x.project.id)
         ? h('td', { class: 'num' }, h('span', { class: 'muted', title: NOT_LOGGED }, '—'))
         : h('td', { class: 'num' }, fmtCount(x.stats.requests),
