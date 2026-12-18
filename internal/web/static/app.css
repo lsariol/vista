@@ -71,6 +71,7 @@ a:hover { text-decoration: underline; }
 .topbar-title { font-weight: 650; font-size: 14px; }
 .grow { flex: 1; }
 .updated { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.kpi-note { color: var(--muted); font-size: 11px; margin-top: 2px; }
 .btn.reload { border-color: var(--yellow); color: var(--yellow); }
 .btn, .select, .input {
   min-height: 30px; padding: 6px 10px; border: 1px solid #2b4059; border-radius: 5px; background: #102033; color: #d9e6f7;
