@@ -308,6 +308,7 @@ type tHost struct {
 var tEdgeHosts = []tHost{
 	{"www.mobasity.test", "mobasity", true, 60}, {"lucassariol.test", "lucassariol", true, 25}, {"lys.test", "lys", true, 20},
 	{"rill.test", "rill", true, 35}, {"vista.mobasity.test", "", false, 8}, {"old.mobasity.test", "", false, 3},
+	{"plop.test", "plop", false, 5},
 }
 
 // The edge's history: Tide's own estimates from edgeDetailedFrom; hours before it imported from Sonar, with a gap Sonar didn't record.
@@ -748,11 +749,13 @@ func tHostsAnswer(r *http.Request, f tFilter) (any, error) {
 		var pe edgeVals
 		var po originAcc
 		var ph []string
+		logged := false
 		for i, h := range hosts {
 			if h.project != p.id {
 				continue
 			}
 			ph = append(ph, h.host)
+			logged = logged || h.origin
 			pe.add(accs[i].edge)
 			po.included, po.excluded = po.included+accs[i].origin.included, po.excluded+accs[i].origin.excluded
 			po.s2, po.s3, po.s4, po.s5 = po.s2+accs[i].origin.s2, po.s3+accs[i].origin.s3, po.s4+accs[i].origin.s4, po.s5+accs[i].origin.s5
@@ -766,8 +769,12 @@ func tHostsAnswer(r *http.Request, f tFilter) (any, error) {
 				pts = append(pts, accs[i].points)
 			}
 		}
+		var origin any // null: Tide has never read a request line for any of the project's hosts
+		if logged {
+			origin = po.json()
+		}
 		projects = append(projects, map[string]any{"id": p.id, "name": p.name, "aliases": orStrings(p.aliases), "hosts": ph,
-			"edge": edgeOrNil(pe), "origin": po.json(), "trend": sumPoints(pts)})
+			"edge": edgeOrNil(pe), "origin": origin, "trend": sumPoints(pts)})
 	}
 	var all [][]map[string]any
 	for _, a := range accs {

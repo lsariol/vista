@@ -136,6 +136,11 @@ func TestTideStandInHosts(t *testing.T) {
 	if len(d.Projects) == 0 || len(d.Projects[0].Aliases) == 0 && d.Projects[0].ID != "lys" {
 		t.Errorf("projects: %+v", d.Projects)
 	}
+	for _, p := range d.Projects {
+		if unlogged := p.ID == "plop"; (p.Origin == nil) != unlogged || p.Edge == nil {
+			t.Errorf("project %s: origin %+v, edge %+v", p.ID, p.Origin, p.Edge)
+		}
+	}
 	gap := false
 	for _, b := range d.Buckets {
 		gap = gap || (b.EdgeHours > 0 && b.EdgeHours < b.Hours && b.Start.Before(*d.EdgeCoverage.DetailedFrom))
