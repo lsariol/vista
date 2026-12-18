@@ -463,7 +463,12 @@ func buildHost(in Inputs) Host {
 	if in.History == nil {
 		return h
 	}
-	if n := in.History.Now; n != nil {
+	// Each range's answer is cached on its own, so the newest reading is taken: switching ranges doesn't show an older "now".
+	n := in.History.Now
+	if in.Day != nil && in.Day.Now != nil && (n == nil || in.Day.Now.ReadAt.After(n.ReadAt)) {
+		n = in.Day.Now
+	}
+	if n != nil {
 		h.Now = n
 		if n.CPUPct != nil {
 			h.CPU = &Reading{Pct: *n.CPUPct, At: n.ReadAt}

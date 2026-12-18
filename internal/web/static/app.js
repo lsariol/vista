@@ -123,8 +123,6 @@
   }
   // fmtRate is bytes per second.
   const fmtRate = (bytesPerS) => (isNum(bytesPerS) ? `${fmtBytes(bytesPerS)}/s` : '—');
-  // fmtCores is CPU cores as a percentage of one core.
-  const fmtCores = (c) => (isNum(c) ? `${(c * 100).toFixed(c >= 0.1 ? 0 : 1)}%` : '—');
   // fmtDuration is a long duration in days, hours and minutes.
   function fmtDuration(sec) {
     if (!isNum(sec)) return '—';
@@ -161,7 +159,7 @@
     return `${Math.round(sec / 86400)} days ago`;
   }
   // plural is n with the singular or plural noun.
-  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const plural = (n, one, many) => `${typeof n === 'number' ? n.toLocaleString() : n} ${n === 1 ? one : many}`;
 
   const LABEL = {
     healthy: 'Healthy', updating: 'Updating', degraded: 'Degraded', down: 'Down', unknown: 'Unknown',
@@ -718,9 +716,9 @@
     const { name, now } = mainInterface(host);
     return h('article', { class: 'card panel' },
       panelHead('⇅', 'Network I/O', h('span', { class: 'muted' }, rangeLabel(host.range))),
-      h('div', { class: 'net-now' },
-        h('div', null, h('div', { class: 'big blue' }, '↓ ', now ? fmtBits(now.rx_bytes_per_s) : '—'), h('div', { class: 'small' }, 'Download')),
-        h('div', null, h('div', { class: 'big green' }, '↑ ', now ? fmtBits(now.tx_bytes_per_s) : '—'), h('div', { class: 'small' }, 'Upload'))),
+      h('div', { class: 'net-now', title: host.now ? `Sonar's reading at ${fmtFull(host.now.read_at)}` : '' },
+        h('div', null, h('div', { class: 'big blue' }, '↓ ', now ? fmtBits(now.rx_bytes_per_s) : '—'), h('div', { class: 'small' }, 'Download now')),
+        h('div', null, h('div', { class: 'big green' }, '↑ ', now ? fmtBits(now.tx_bytes_per_s) : '—'), h('div', { class: 'small' }, 'Upload now'))),
       networkChart(host),
       name ? null : h('p', { class: 'note' }, 'Sonar hasn\'t read the host\'s network yet.'));
   }
@@ -800,13 +798,19 @@
     return h('article', { class: 'card panel' }, panelHead('◫', 'Disk use by project'),
       h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
         h('thead', null, h('tr', null, h('th', null, 'Project'), h('th', { class: 'num' }, 'Data folder'), h('th', { class: 'num' }, 'Images'),
-          h('th', { class: 'num' }, 'Volumes'), h('th', { class: 'num' }, 'In all'))),
+          h('th', { class: 'num', title: 'What the containers wrote outside their volumes' }, 'Containers'), h('th', { class: 'num' }, 'Volumes'), h('th', { class: 'num' }, 'In all'))),
         h('tbody', null, rows.map((p) => h('tr', { class: 'clickable', onclick: () => openProject(p.project) },
           h('td', { class: 'name-cell' }, p.project),
           h('td', { class: 'num' }, isNum(p.data_bytes) ? fmtBytes(p.data_bytes) : '—', p.data_unreadable ? h('div', { class: 'cov' }, `${p.data_unreadable} unreadable`) : null),
-          h('td', { class: 'num' }, fmtBytes(p.image_bytes)), h('td', { class: 'num' }, fmtBytes(p.volume_bytes)), h('td', { class: 'num' }, fmtBytes(p.total))))))),
+          h('td', { class: 'num' }, fmtBytes(p.image_bytes)), h('td', { class: 'num' }, fmtBytes(p.container_bytes)), h('td', { class: 'num' }, fmtBytes(p.volume_bytes)),
+          h('td', { class: 'num' }, fmtBytes(p.total))))))),
       h('p', { class: 'note' }, 'Images count only layers no other project shares.'));
   }
+
+  // EXCLUDED names Tide's reasons for leaving requests out of the audience figures.
+  const EXCLUDED = { monitor: 'monitor checks', internal_address: 'Spark\'s own address', address: 'private addresses', user_agent: 'configured agents',
+    path: 'configured paths', host: 'configured hosts', unknown: 'stored before reasons were kept' };
+  const exclusionText = (list) => list.map((e) => `${EXCLUDED[e.name] || e.name}: ${fmtCount(e.count)}`).join(', ');
 
   // trafficSpark is a host's requests per bucket; a bucket its source doesn't cover is a gap, not zero.
   function trafficSpark(values, color) {
@@ -834,19 +838,19 @@
       { key: 'edge', label: 'At the edge', num: true, title: 'Cloudflare\'s estimate of every request, cached and excluded ones included', sort: edgeReq,
         cell: (x) => h('td', { class: 'num' }, x.edge ? [est(x.edge.requests),
           x.edge.historical_requests ? h('div', { class: 'cov', title: 'Hours imported from Sonar\'s history: requests, server errors and bytes only' }, `${fmtCount(x.edge.historical_requests)} imported`) : null,
-          x.edge.excluded_requests ? h('div', { class: 'cov', title: x.edge.exclusions.map((e) => `${e.name} ${e.count}`).join(', ') }, `${fmtCount(x.edge.excluded_requests)} excluded`) : null]
+          x.edge.excluded_requests ? h('div', { class: 'cov', title: exclusionText(x.edge.exclusions) }, `${fmtCount(x.edge.excluded_requests)} excluded`) : null]
           : h('span', { class: 'muted', title: 'No edge figures cover this range' }, '—')) },
-      { key: 'e5', label: 'Server errors', num: true, title: '5xx answers at the edge', sort: (x) => (x.edge ? x.edge.status_classes['5xx'] : -1), cell: (x) => {
+      { key: 'e5', label: 'Edge 5xx', num: true, title: 'Server errors (5xx) Cloudflare answered at the edge, estimated; the origin\'s are under At the origin', sort: (x) => (x.edge ? x.edge.status_classes['5xx'] : -1), cell: (x) => {
         if (!x.edge) return h('td', { class: 'num muted' }, '—');
         const n = x.edge.status_classes['5xx'], r = x.edge.requests ? n / x.edge.requests : 0;
         return h('td', { class: `num ${!n ? '' : r < 0.01 ? 'yellow' : 'red'}` }, fmtCount(n), x.edge.requests ? h('div', { class: 'cov' }, fmtPct(r * 100, r < 0.01 ? 2 : 1)) : null);
       } },
-      { key: 'bytes', label: 'Sent', num: true, title: 'Bytes the edge sent', sort: (x) => (x.edge ? x.edge.bytes : -1), cell: (x) => h('td', { class: 'num' }, x.edge ? `≈ ${fmtBytes(x.edge.bytes)}` : '—') },
-      { key: 'cache', label: 'From cache', num: true, sort: (x) => (x.edge ? x.edge.served_from_cache : -1), cell: (x) => h('td', { class: 'num' },
+      { key: 'bytes', label: 'Edge bytes', num: true, title: 'Bytes the edge sent, estimated', sort: (x) => (x.edge ? x.edge.bytes : -1), cell: (x) => h('td', { class: 'num' }, x.edge ? `≈ ${fmtBytes(x.edge.bytes)}` : '—') },
+      { key: 'cache', label: 'From cache', num: true, title: 'Requests Cloudflare answered from its cache, estimated', sort: (x) => (x.edge ? x.edge.served_from_cache : -1), cell: (x) => h('td', { class: 'num' },
         x.edge && x.edge.requests > x.edge.historical_requests ? est(x.edge.served_from_cache) : h('span', { class: 'muted', title: 'Imported hours don\'t say' }, '—')) },
       { key: 'origin', label: 'At the origin', num: true, title: 'Request lines the services logged, excluded ones included', sort: (x) => (x.origin ? x.origin.requests : -1),
         cell: (x) => h('td', { class: 'num' }, x.origin ? [fmtCount(x.origin.requests),
-          x.origin.status_classes['5xx'] ? h('div', { class: 'cov red' }, `${fmtCount(x.origin.status_classes['5xx'])} 5xx`) : null]
+          x.origin.status_classes['5xx'] ? h('div', { class: 'cov red', title: 'Server errors the services logged' }, `${fmtCount(x.origin.status_classes['5xx'])} origin 5xx`) : null]
           : h('span', { class: 'muted', title: 'Tide has never read a request line for this host: unknown, not zero' }, 'not logged')) },
     ];
     const wrap = h('div', { class: 'scroll-x' });
@@ -950,20 +954,22 @@
     const disk = n && n.disk;
     const rx = net.now ? net.now.rx_bytes_per_s : null, tx = net.now ? net.now.tx_bytes_per_s : null;
 
+    // The big figures are Sonar's latest reading; the line under each is the chosen range.
+    const trend = (values, color) => [sparkArea(values, color), h('div', { class: 'kpi-note' }, `Line: ${rangeLabel(host.range).toLowerCase()}`)];
     const tiles = h('div', { class: 'grid grid-kpis' },
       tile('Spark health', 'pulse', h('span', { class: `t-${o.spark.state}` }, h('i', { class: `dot lg ${o.spark.state}` }), ' ', LABEL[o.spark.state]),
         o.spark.state !== 'unknown' && n ? h('span', { title: `Up ${fmtDuration(n.uptime_seconds)}` }, `Up ${n.uptime_seconds >= 86400
           ? `${Math.floor(n.uptime_seconds / 86400)} d ${Math.floor((n.uptime_seconds % 86400) / 3600)} h` : fmtDuration(n.uptime_seconds)}`) : (o.spark.reasons[0] || ''), null, '#/spark'),
       tile('Containers', 'box', ctrs ? `${running} / ${ctrs.length}` : '—', ctrs ? 'Running' : 'Sonar can\'t be read',
         ctrs && ctrs.length ? h('div', { class: 'progress' }, h('span', { style: { width: `${running / ctrs.length * 100}%`, background: 'var(--green)' } })) : null),
-      tile('CPU usage', 'cpu', n ? fmtPct(n.cpu_pct) : '—', n && cores && isNum(n.cpu_pct) ? `(${(n.cpu_pct / 100 * cores).toFixed(1)} / ${cores} cores)` : '',
-        sparkArea(pts.map((p) => (p.cpu_pct ? p.cpu_pct.avg : null)), COLORS.cpu)),
-      tile('Memory usage', 'memory', n && n.memory_total ? fmtPct(n.memory_used_pct) : '—', n && n.memory_total ? `${fmtBytes(n.memory_used)} / ${fmtBytes(n.memory_total)}` : '',
-        sparkArea(pts.map((p) => (p.mem_used_pct ? p.mem_used_pct.avg : null)), COLORS.mem)),
-      tile('Disk usage', 'disk', disk ? fmtPct(disk.used_pct) : '—', disk ? `${fmtBytes(disk.used)} / ${fmtBytes(disk.total)}` : '',
-        sparkArea(pts.map((p) => (isNum(p.disk_used_bytes) && p.disk_total_bytes ? p.disk_used_bytes / p.disk_total_bytes * 100 : null)), COLORS.disk)),
-      tile('Network (total)', 'network', isNum(rx) && isNum(tx) ? fmtBits(rx + tx) : '—', isNum(rx) ? `↓ ${fmtBits(rx)}  ↑ ${fmtBits(tx)}` : '',
-        sparkArea(net.series ? net.series.points.map((p) => (p.minutes ? (p.rx_bytes + p.tx_bytes) / (p.minutes * 60) : null)) : [], COLORS.rx)));
+      tile('CPU usage', 'cpu', n ? fmtPct(n.cpu_pct) : '—', n && cores && isNum(n.cpu_pct) ? `Now, of all ${cores} cores (${(n.cpu_pct / 100 * cores).toFixed(1)} busy)` : n ? 'Now' : '',
+        trend(pts.map((p) => (p.cpu_pct ? p.cpu_pct.avg : null)), COLORS.cpu)),
+      tile('Memory usage', 'memory', n && n.memory_total ? fmtPct(n.memory_used_pct) : '—', n && n.memory_total ? `Now, ${fmtBytes(n.memory_used)} / ${fmtBytes(n.memory_total)}` : '',
+        trend(pts.map((p) => (p.mem_used_pct ? p.mem_used_pct.avg : null)), COLORS.mem)),
+      tile('Disk usage', 'disk', disk ? fmtPct(disk.used_pct) : '—', disk ? `Now, ${fmtBytes(disk.used)} / ${fmtBytes(disk.total)}` : '',
+        trend(pts.map((p) => (isNum(p.disk_used_bytes) && p.disk_total_bytes ? p.disk_used_bytes / p.disk_total_bytes * 100 : null)), COLORS.disk)),
+      tile('Network (total)', 'network', isNum(rx) && isNum(tx) ? fmtBits(rx + tx) : '—', isNum(rx) ? `Now, ↓ ${fmtBits(rx)}  ↑ ${fmtBits(tx)}` : '',
+        trend(net.series ? net.series.points.map((p) => (p.minutes ? (p.rx_bytes + p.tx_bytes) / (p.minutes * 60) : null)) : [], COLORS.rx)));
 
     return [
       heading(page, sourcesPill(o.sources)),
@@ -996,8 +1002,11 @@
       memory: { label: 'Memory', value: (c) => c.usage.memory_bytes, fmt: fmtBytes },
       network: { label: 'Network', value: netRate, fmt: fmtBits },
     };
+    const note = h('p', { class: 'note' });
     const draw = () => {
       const m = by[state.topBy];
+      note.textContent = { cpu: cores ? `Now. CPU is a share of all ${cores} cores.` : 'Now. CPU is a share of one core.',
+        memory: 'Memory in use now.', network: 'Traffic in and out now.' }[state.topBy];
       const list = (ctrs || []).map((c) => ({ c, v: m.value(c) })).filter((x) => isNum(x.v)).sort((a, b) => b.v - a.v).slice(0, 5);
       const max = list.length ? list[0].v : 1;
       put(body, ...(list.length ? list.map(({ c, v }) => h('div', { class: 'top-row', title: `${c.project}/${c.service}` },
@@ -1009,8 +1018,7 @@
     draw();
     const pick = h('select', { class: 'select', 'aria-label': 'Measure', onchange: (e) => { state.topBy = e.target.value; draw(); } },
       Object.entries(by).map(([k, m]) => h('option', { value: k, selected: k === state.topBy }, m.label)));
-    return h('article', { class: 'card panel' }, panelHead('▥', h('span', null, 'Container resource usage ', h('span', { class: 'muted' }, '(Top 5)')), pick), body,
-      h('p', { class: 'note' }, cores ? `CPU is a share of all ${cores} cores.` : 'CPU is a share of one core.'));
+    return h('article', { class: 'card panel' }, panelHead('▥', h('span', null, 'Container resource usage ', h('span', { class: 'muted' }, '(Top 5)')), pick), body, note);
   }
 
   // containersCard is every container with its state, use and restarts, filtered and sorted.
@@ -1024,14 +1032,14 @@
       { key: 'project', label: 'Project', sort: (c) => c.project, cell: (c) => h('td', { class: 'muted' }, c.project) },
       { key: 'status', label: 'Status', sort: health, cell: (c) => h('td', null, containerBadge(c)) },
       { key: 'image', label: 'Image', sort: (c) => c.image, cell: (c) => h('td', { class: 'mono muted clip', title: c.image }, c.image) },
-      { key: 'cpu', label: 'CPU', num: true, title: cores ? `Share of all ${cores} cores` : 'Share of one core', sort: (c) => cpuShare(c, cores),
+      { key: 'cpu', label: 'CPU', num: true, title: cores ? `Share of all ${cores} cores, now` : 'Share of one core, now', sort: (c) => cpuShare(c, cores),
         cell: (c) => h('td', { class: 'num' }, fmtPct(cpuShare(c, cores), 1)) },
       { key: 'memory', label: 'Memory', num: true, title: 'Used / limit', sort: (c) => c.usage.memory_bytes ?? null,
-        cell: (c) => h('td', { class: 'num' }, fmtBytes(c.usage.memory_bytes), c.memory_limit ? h('span', { class: 'muted' }, ` / ${fmtBytes(c.memory_limit)}`) : null) },
-      { key: 'net', label: 'Network', num: true, title: 'In / out', sort: netRate,
-        cell: (c) => h('td', { class: 'num' }, isNum(c.usage.net_rx_bytes_per_s) ? `${fmtBits(c.usage.net_rx_bytes_per_s)} / ${fmtBits(c.usage.net_tx_bytes_per_s)}` : '—') },
-      { key: 'disk', label: 'Disk I/O', num: true, title: 'Read / write', sort: (c) => (isNum(c.usage.blk_read_bytes_per_s) ? c.usage.blk_read_bytes_per_s + (c.usage.blk_write_bytes_per_s || 0) : null),
-        cell: (c) => h('td', { class: 'num' }, isNum(c.usage.blk_read_bytes_per_s) ? `${fmtRate(c.usage.blk_read_bytes_per_s)} / ${fmtRate(c.usage.blk_write_bytes_per_s)}` : '—') },
+        cell: (c) => h('td', { class: 'num' }, fmtBytes(c.usage.memory_bytes), h('span', { class: 'muted' }, c.memory_limit ? ` / ${fmtBytes(c.memory_limit)}` : ' / no limit')) },
+      { key: 'net', label: 'Network', num: true, title: 'Received ↓ and sent ↑, now', sort: netRate,
+        cell: (c) => h('td', { class: 'num' }, isNum(c.usage.net_rx_bytes_per_s) ? `↓ ${fmtBits(c.usage.net_rx_bytes_per_s)} ↑ ${fmtBits(c.usage.net_tx_bytes_per_s)}` : '—') },
+      { key: 'disk', label: 'Disk I/O', num: true, title: 'Read and written, now', sort: (c) => (isNum(c.usage.blk_read_bytes_per_s) ? c.usage.blk_read_bytes_per_s + (c.usage.blk_write_bytes_per_s || 0) : null),
+        cell: (c) => h('td', { class: 'num' }, isNum(c.usage.blk_read_bytes_per_s) ? `R ${fmtRate(c.usage.blk_read_bytes_per_s)} · W ${fmtRate(c.usage.blk_write_bytes_per_s)}` : '—') },
       { key: 'restarts', label: 'Restarts', num: true, title: 'Since the container was created', sort: (c) => c.restart_count,
         cell: (c) => h('td', { class: `num ${c.restart_count ? 'yellow' : ''}` }, String(c.restart_count)) },
       { key: 'uptime', label: 'Uptime', num: true, sort: uptime,
@@ -1184,6 +1192,10 @@
   // outcomeBadge is a deploy's outcome as a state.
   const outcomeBadge = (o) => badge(o === 'ok' ? 'healthy' : 'down', o === 'ok' ? 'OK' : o);
 
+  // versionText is the running version from Sonar, else the one Lighthouse last deployed, marked as such.
+  const versionText = (p, none = 'version unknown') => p.version
+    || (p.lighthouse && p.lighthouse.version ? `${p.lighthouse.version} (deployed by Lighthouse)` : none);
+
   // Lighthouse's own word for a project, shown as a state.
   const LH_STATE = { ok: ['healthy', 'Deploying normally'], failing: ['degraded', 'Deploys failing'], broken: ['down', 'Broken'],
     stopped: ['unknown', 'Stopped'], not_deployed: ['unknown', 'Not deployed yet'] };
@@ -1200,7 +1212,7 @@
         sort: (p) => (p.state_since ? Date.now() - Date.parse(p.state_since) : null),
         cell: (p) => h('td', { class: 'num', title: p.state_since ? `Since ${fmtFull(p.state_since)}${p.state_since_exact ? '' : ' at least: Sonar\'s history starts there'}` : 'Sonar doesn\'t say' },
           p.state_since ? `${p.state_since_exact ? '' : '> '}${fmtFor(p.state_since)}` : '—') },
-      { key: 'version', label: 'Version', sort: (p) => p.version, cell: (p) => h('td', { class: 'mono' }, p.version || '—') },
+      { key: 'version', label: 'Version', sort: (p) => p.version || (p.lighthouse && p.lighthouse.version) || null, cell: (p) => h('td', { class: 'mono' }, versionText(p, '—')) },
       { key: 'deploy', label: 'Deployed', num: true, title: 'Lighthouse\'s last successful deploy, or its state when it isn\'t deploying normally',
         sort: (p) => (p.lighthouse && p.lighthouse.deployed_at ? Date.parse(p.lighthouse.deployed_at) : null),
         cell: (p) => h('td', { class: 'num' }, !p.lighthouse ? h('span', { class: 'muted' }, '—')
@@ -1318,13 +1330,13 @@
           h('div', null, projectBadge(p),
             p.state_since ? h('span', { class: 'muted', title: `Since ${fmtFull(p.state_since)}` }, ` for ${p.state_since_exact ? '' : 'over '}${fmtFor(p.state_since)}`) : null,
             h('small', null, p.infrastructure ? 'Infrastructure' : 'App', ' · monitored by ', p.monitoring)),
-          h('span', { class: 'pill mono' }, p.version || 'version unknown')),
+          h('span', { class: 'pill mono', title: p.version ? 'The running version, from Sonar' : 'Sonar doesn\'t know the running version' }, versionText(p))),
         h('div', { class: 'quick-links' },
           h('a', { class: 'btn', href: hashFor('logs', { project: name, range: '24h' }) }, icon('logs', 15), 'Logs'),
           h('a', { class: 'btn', href: hashFor('logs', { project: name, level: 'error', range: '24h' }) }, icon('errors', 15), 'Errors'),
           h('a', { class: 'btn', href: hashFor('activity', { project: name }) }, icon('pulse', 15), 'Activity'))),
       problemsSection(p, o.containers),
-      section('Containers', containerList(o.containers, name)),
+      section('Containers', containerList(o.containers, name, coreCount(o))),
       section(`Resources, ${range}`, usageHost),
       section('Availability',
         h('div', { class: 'card' },
@@ -1357,8 +1369,9 @@
         badge(c.state === 'operational' ? 'healthy' : c.state))))) : null,
       storageSection(p),
       p.traffic && p.traffic.length && o.traffic ? section(`Traffic, ${rangeLabel(o.traffic.range).toLowerCase()}`, h('div', { class: 'card' }, p.traffic.map((t) =>
-        kv(t.host, [t.edge ? `≈ ${fmtCount(t.edge.requests)} requests at the edge, ${fmtCount(t.edge.status_classes['5xx'])} server errors, ≈ ${fmtBytes(t.edge.bytes)} sent` : 'No edge figures',
-          t.origin ? ` · ${fmtCount(t.origin.requests)} logged at the origin` : ' · not logged at the origin'].join(''))),
+        kv(t.host, [t.edge ? `≈ ${fmtCount(t.edge.requests)} requests at the edge${t.edge.historical_requests ? ` (${fmtCount(t.edge.historical_requests)} imported from Sonar's history)` : ''}, `
+          + `${fmtCount(t.edge.status_classes['5xx'])} server errors at the edge, ≈ ${fmtBytes(t.edge.bytes)} sent` : 'No edge figures',
+          t.origin ? ` · ${fmtCount(t.origin.requests)} logged at the origin, ${fmtCount(t.origin.status_classes['5xx'])} with a server error` : ' · not logged at the origin'].join(''))),
         h('p', { class: 'note' }, 'Every request, from Tide. Edge and origin count different things and are never added.'))) : null,
       section(`Errors, ${range}`,
         p.errors ? h('div', { class: 'card' }, kv('Error lines', h('span', { class: p.errors.error ? 'red' : '' }, fmtCount(p.errors.error))), kv('Warnings', fmtCount(p.errors.warn))) : null,
@@ -1369,7 +1382,7 @@
     ]);
     loadVisits(name, visitsHost, o.traffic);
     loadReleases(name, releasesHost);
-    loadUsage(name, usageHost);
+    loadUsage(name, usageHost, coreCount(o));
     try {
       const page = await api(`/api/v1/logs?${new URLSearchParams({ project: name, level: 'error', range: '24h', limit: '8' })}`);
       put(errorsHost, page.records.length
@@ -1415,14 +1428,19 @@
           h('div', { class: 'attn-detail' }, 'From Blackbox; the newest are under Errors.'))) : null));
   }
 
+  // coreCount is the host's cores, or 0 when Sonar hasn't read them.
+  const coreCount = (o) => (o.host.now && o.host.now.core_pcts ? o.host.now.core_pcts.length : 0);
+  // coreScale says what a CPU share is of.
+  const coreScale = (cores) => (cores ? `of all ${cores} cores` : 'of one core');
+
   // containerList is a project's containers with their state and use.
-  function containerList(containers, project) {
+  function containerList(containers, project, cores) {
     if (!containers) return h('div', { class: 'card muted' }, 'Sonar can\'t be read.');
     const list = containers.filter((c) => c.project === project);
     if (!list.length) return h('div', { class: 'card muted' }, 'Sonar reports no containers for it.');
     return h('div', { class: 'card' }, list.map((c) => h('div', { class: 'list-row' },
       h('div', { class: 'list-main' }, h('strong', null, c.name || c.service), ' ', h('span', { class: 'muted mono' }, c.image),
-        h('small', null, `CPU ${fmtCores(c.usage.cpu_cores)} · memory ${fmtBytes(c.usage.memory_bytes)}${c.memory_limit ? ` of ${fmtBytes(c.memory_limit)}` : ''}`,
+        h('small', null, `Now: CPU ${fmtPct(cpuShare(c, cores), 1)} ${coreScale(cores)} · memory ${fmtBytes(c.usage.memory_bytes)}${c.memory_limit ? ` of ${fmtBytes(c.memory_limit)}` : ''}`,
           ` · network ${fmtBits(c.usage.net_rx_bytes_per_s)} in, ${fmtBits(c.usage.net_tx_bytes_per_s)} out`),
         h('small', null, c.state === 'running' ? `Up ${c.started_at ? ago(c.started_at).replace(' ago', '') : '—'}` : `Stopped ${c.finished_at ? ago(c.finished_at) : ''}, exit code ${c.exit_code}`,
           c.restart_count ? ` · ${plural(c.restart_count, 'restart', 'restarts')}` : '')),
@@ -1442,7 +1460,8 @@
     const rows = [];
     if (p.disk) {
       rows.push(kv('Data folder', isNum(p.disk.data_bytes) ? `${fmtBytes(p.disk.data_bytes)} in ${fmtCount(p.disk.data_files)} files` : 'None'));
-      rows.push(kv('Images and containers', `${fmtBytes(p.disk.image_bytes)} and ${fmtBytes(p.disk.container_bytes)}`));
+      rows.push(kv('Images', fmtBytes(p.disk.image_bytes)));
+      rows.push(kv('Containers', h('span', { title: 'What its containers wrote outside their volumes' }, fmtBytes(p.disk.container_bytes))));
       if (p.disk.volume_bytes) rows.push(kv('Volumes', fmtBytes(p.disk.volume_bytes)));
     }
     for (const d of p.databases || []) rows.push(kv(`Database ${d.name}`, `${fmtBytes(d.size_bytes)}, ${plural(d.connections, 'connection', 'connections')}`));
@@ -1450,13 +1469,13 @@
   }
 
   // loadUsage draws a project's resource use over the range into host.
-  async function loadUsage(name, host) {
+  async function loadUsage(name, host, cores) {
     try {
       const u = await api(`/api/v1/projects/${encodeURIComponent(name)}/usage?range=${encodeURIComponent(state.range)}`);
       if (!u.services.length) { put(host, h('div', { class: 'card muted' }, 'Sonar has no measurements for it in this range.')); return; }
       const palette = ['#30a7ff', '#ae75fc', '#20d58a', '#ffbe45', '#fc526b', '#27d3d3'];
       const series = (fn) => u.services.map((sv, i) => ({ name: sv.service, color: palette[i % palette.length], points: sv.points.map((p) => ({ t: Date.parse(p.t), v: fn(p) })) }));
-      const cpu = series((p) => (p.cpu_cores ? p.cpu_cores.avg * 100 : null));
+      const cpu = series((p) => (p.cpu_cores ? p.cpu_cores.avg / (cores || 1) * 100 : null));
       const mem = series((p) => (p.memory_bytes ? p.memory_bytes.avg : null));
       const peak = (ss) => Math.max(0, ...ss.flatMap((x) => x.points.map((p) => p.v || 0)));
       if (!peak(cpu) && !peak(mem)) {
@@ -1467,7 +1486,7 @@
       const opts = { height: 130, from: Date.parse(u.from), to: Date.parse(u.to) };
       const cpuAxis = (v) => fmtPct(v, cpuTop < 1 ? 2 : cpuTop < 10 ? 1 : 0);
       put(host, h('div', { class: 'card' },
-        h('div', { class: 'eyebrow' }, 'CPU, share of one core'),
+        h('div', { class: 'eyebrow' }, `CPU, share ${coreScale(cores)}`),
         lineChart({ ...opts, series: cpu, yMax: cpuTop, label: `${name} CPU`, axis: cpuAxis, tipFmt: (v) => fmtPct(v, cpuTop < 1 ? 2 : 1) }),
         h('div', { class: 'eyebrow' }, 'Memory'),
         lineChart({ ...opts, series: mem, yMax: memTop, label: `${name} memory`, axis: fmtBytes, tipFmt: fmtBytes }),

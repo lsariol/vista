@@ -147,6 +147,17 @@ func TestHostNowIsSonarsReading(t *testing.T) {
 	if o.Host.Now == nil || o.Host.Now.Load1 != 0.7 || o.Host.Network == nil {
 		t.Errorf("now = %+v, network = %v", o.Host.Now, o.Host.Network)
 	}
+	// The day's answer, cached apart, may hold a newer reading: the newest is "now", whatever the range.
+	newer := 30.0
+	day := &source.SonarHost{Now: &source.HostNow{ReadAt: now.Add(-5 * time.Second), CPUPct: &newer, MemoryTotal: 100}}
+	o = BuildOverview(Inputs{Now: now, StatusState: ok("sonar"), Status: status(), History: host, Day: day})
+	if o.Host.CPU == nil || o.Host.CPU.Pct != 30 || len(o.Host.Points) != 1 {
+		t.Errorf("with a newer reading for the day: cpu %+v, points %d", o.Host.CPU, len(o.Host.Points))
+	}
+	o = BuildOverview(Inputs{Now: now, StatusState: ok("sonar"), Status: status(), History: day, Day: host})
+	if o.Host.CPU == nil || o.Host.CPU.Pct != 30 {
+		t.Errorf("an older day's reading replaced a newer one: %+v", o.Host.CPU)
+	}
 	o = BuildOverview(Inputs{Now: now, StatusState: ok("sonar"), Status: status()})
 	if o.Host.CPU != nil || o.Host.Now != nil {
 		t.Errorf("without Sonar's host: %+v", o.Host)
