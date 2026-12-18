@@ -1367,7 +1367,7 @@
       section(`Visitors, ${range}`, visitsHost),
       h('p', { class: 'note' }, 'Read-only. Events close together are leads to investigate, not proof of cause.'),
     ]);
-    loadVisits(name, visitsHost);
+    loadVisits(name, visitsHost, o.traffic);
     loadReleases(name, releasesHost);
     loadUsage(name, usageHost);
     try {
@@ -1477,21 +1477,48 @@
     }
   }
 
-  // loadVisits puts Tide's counts for a project over the range into host.
-  async function loadVisits(name, host) {
-    const to = new Date(Math.ceil(Date.now() / 60000) * 60000), from = new Date(to - rangeMs(state.range));
-    const qs = new URLSearchParams({ from: from.toISOString().replace('.000Z', 'Z'), to: to.toISOString().replace('.000Z', 'Z') });
-    const link = `#/analytics/projects/${encodeURIComponent(name)}`;
+  // tideSites is what the traffic per site says about a project's sites in Tide: its Tide project,
+  // and whether any was ever logged at the origin. Null when Tide attributes none of its sites to it.
+  function tideSites(traffic, name) {
+    const hosts = traffic.hosts.filter((x) => x.project === name && x.tide_project);
+    if (!hosts.length) return null;
+    return { id: hosts[0].tide_project, hosts: hosts.map((x) => x.host), logged: hosts.some((x) => x.origin) };
+  }
+
+  // loadVisits puts Tide's counts for a project over the range into host, asking Tide only when it counts the project.
+  async function loadVisits(name, host, traffic) {
+    let id = name;
+    if (traffic) {
+      const sites = tideSites(traffic, name);
+      if (!sites) {
+        put(host, h('div', { class: 'card muted' }, `Not instrumented: Tide attributes none of its sites to ${name}, so its visitors aren't counted. `,
+          'A site is counted once Tide lists it and it logs its requests in the standard format.'));
+        return;
+      }
+      if (!sites.logged) {
+        put(host, h('div', { class: 'card muted' }, `Not logged at the origin: Tide has never read a request line for ${sites.hosts.join(', ')}, `,
+          'so its requests, visitors and sessions at the origin are unknown, not zero. Cloudflare\'s estimate is under Traffic above.'));
+        return;
+      }
+      id = sites.id;
+    }
+    // The same window as the traffic per site when it covers this range, so the two can be compared.
+    let to = Math.ceil(Date.now() / 60000) * 60000, from = to - rangeMs(state.range);
+    if (traffic && traffic.range === state.range) { from = Date.parse(traffic.from); to = Date.parse(traffic.to); }
+    const iso = (t) => new Date(t).toISOString().replace('.000Z', 'Z');
+    const qs = new URLSearchParams({ from: iso(from), to: iso(to) });
+    const link = `#/analytics/projects/${encodeURIComponent(id)}`;
     try {
-      const env = await api(`/api/v1/analytics/projects/${encodeURIComponent(name)}?${qs}`);
+      const env = await api(`/api/v1/analytics/projects/${encodeURIComponent(id)}?${qs}`);
       const st = env.data.stats;
       put(host, h('div', { class: 'card' },
-        kv('Requests', fmtCount(st.requests)), kv('Automated requests', fmtCount(st.automated_requests)),
+        kv('Requests at the origin', fmtCount(st.requests)), kv('Automated requests', fmtCount(st.automated_requests)),
         kv('Page views, browsers', fmtCount(st.page_views)), kv('Visitors, browsers', fmtCount(st.visitors)),
-        kv('Sessions started, browsers', fmtCount(st.sessions_started)), kv('Server errors', h('span', { class: st.responses_5xx ? 'red' : '' }, fmtCount(st.responses_5xx))),
+        kv('Sessions started, browsers', fmtCount(st.sessions_started)), kv('Server errors at the origin', h('span', { class: st.responses_5xx ? 'red' : '' }, fmtCount(st.responses_5xx))),
         env.coverage.state !== 'complete_within_observed_scope' ? kv('Coverage', h('span', { class: 't-degraded' }, env.coverage.state.replace(/_/g, ' '))) : null,
+        h('p', { class: 'note' }, 'Audience figures: excluded requests, such as monitor checks, are left out, unlike the traffic per site above.'),
         h('div', { class: 'quick-links' }, h('a', { class: 'btn', href: link }, icon('chart', 15), 'Analytics'),
-          h('a', { class: 'btn', href: `#/analytics/journeys?project=${encodeURIComponent(name)}` }, icon('pulse', 15), 'Journeys'))));
+          h('a', { class: 'btn', href: `#/analytics/journeys?project=${encodeURIComponent(id)}` }, icon('pulse', 15), 'Journeys'))));
     } catch (err) {
       const text = err.status === 404 ? `Not instrumented: Tide doesn't count ${name}. A site is counted once it logs its requests through blackboxlog.`
         : err.code === 'not_connected' ? 'Tide isn\'t connected, so visitors aren\'t shown.' : err.message;

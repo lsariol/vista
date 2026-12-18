@@ -94,6 +94,7 @@ var tideRoutes = []tideRoute{
 		fetch: read[source.TideAgents]()},
 	{path: "agents/{id}", tidePath: withID("/v1/agents/", tideLabel), params: join(tideRange, []string{"project", "host", "verification", "bucket"}),
 		fetch: read[source.TideAgentDetail](), notFound: "Tide's catalog has no agent with that ID."},
+	{path: "hosts", tidePath: fixed("/v1/hosts"), params: join(tideRange, []string{"project", "host", "bucket"}), fetch: read[source.TideHosts]()},
 	{path: "catalog", tidePath: fixed("/v1/catalog"), fetch: read[source.TideCatalog]()},
 	{path: "sources", tidePath: fixed("/v1/sources"), fetch: read[[]source.TideSourceStatus]()},
 	{path: "storage", tidePath: fixed("/v1/storage"), fetch: read[source.TideStorage]()},
