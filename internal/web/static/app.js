@@ -186,6 +186,7 @@
       if (err && err.name === 'AbortError') throw err;
       throw new Error('Vista can\'t be reached. If your sign-in has expired, reload the page.');
     }
+    noteBuild(res.headers.get('X-Vista-Build'));
     let body = null;
     try { body = await res.json(); } catch { /* not JSON */ }
     if (!res.ok) {
@@ -196,6 +197,31 @@
     }
     if (body === null) throw new Error('Vista sent an unreadable answer. If your sign-in has expired, reload the page.');
     return body;
+  }
+
+  // ---------- Updates ----------
+
+  // BUILD is the build this page was loaded with; the server sends its own with every answer.
+  const BUILD = (document.querySelector('meta[name="vista-build"]') || {}).content || '';
+  let newBuild = '';
+  // noteBuild notices that Vista was updated under this page, and reloads it when that's safe.
+  function noteBuild(build) {
+    if (!build || build === BUILD || build === newBuild) return;
+    newBuild = build;
+    reloadIfIdle();
+  }
+  // reloadIfIdle loads the new build unless someone is busy; it tries once, then offers a button instead.
+  function reloadIfIdle() {
+    if (!newBuild) return false;
+    let tried = '';
+    try { tried = sessionStorage.getItem('vista.reloadedFor') || ''; } catch { /* private window */ }
+    if (tried !== newBuild && !userBusy() && $('#drawerBackdrop').hidden) {
+      try { sessionStorage.setItem('vista.reloadedFor', newBuild); } catch { /* private window */ }
+      location.reload();
+      return true;
+    }
+    $('#reload').hidden = false;
+    return false;
   }
 
   // ---------- State ----------
@@ -1926,6 +1952,7 @@
       }
     });
     $('#refresh').addEventListener('click', () => route({ quiet: true }));
+    $('#reload').addEventListener('click', () => location.reload());
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && Date.now() - (state.routedAt || 0) > 30000 && parseHash().page.auto && !userBusy()) route({ quiet: true });
     });
@@ -1946,6 +1973,7 @@
     window.addEventListener('hashchange', () => route());
     setInterval(() => {
       if (document.visibilityState !== 'visible' || !$('#drawerBackdrop').hidden || userBusy()) return;
+      if (reloadIfIdle()) return; // Vista was updated: load the new page instead of refreshing the old one
       if ($('#refresh').classList.contains('busy')) return; // the last refresh is still loading
       if (parseHash().page.auto) route({ quiet: true });
     }, 30000);

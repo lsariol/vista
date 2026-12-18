@@ -4,11 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
+<meta name="vista-build" content="{{build}}">
 <title>Vista</title>
-<link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="app.css">
-<script src="app.js" defer></script>
-<script src="analytics.js" defer></script>
+<link rel="icon" href="/assets/{{build}}/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/{{build}}/app.css">
+<script src="/assets/{{build}}/app.js" defer></script>
+<script src="/assets/{{build}}/analytics.js" defer></script>
 </head>
 <body>
 <div class="shell">
@@ -28,6 +29,7 @@
         <kbd class="kbd" title="Press / to search">/</kbd>
       </label>
       <div class="grow"></div>
+      <button class="btn reload" id="reload" type="button" hidden>Vista was updated: reload</button>
       <span class="updated" id="updated" aria-live="polite"></span>
       <label class="sr-only" for="range">Time range</label>
       <select id="range" class="select">

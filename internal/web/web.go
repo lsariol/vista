@@ -2,7 +2,10 @@
 package web
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,6 +40,10 @@ func New(src *source.Set, log *slog.Logger, version string) http.Handler {
 	if err != nil {
 		panic(err) // the embedded folder is part of the build
 	}
+	page, err := loadAssets(files)
+	if err != nil {
+		panic(err) // the embedded folder is part of the build
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
@@ -54,22 +61,84 @@ func New(src *source.Set, log *slog.Logger, version string) http.Handler {
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, http.StatusNotFound, "No such API path.")
 	})
-	fileServer := http.FileServerFS(files)
+	page.route(mux)
+	return securityHeaders(page.build, mux)
+}
+
+// assets is the page and its files. The files are served under their build, a hash of every file,
+// so a deploy gives them new addresses: no browser or cache in between keeps running old ones.
+type assets struct {
+	build string
+	index []byte // index.html with the build filled in
+	files fs.FS
+}
+
+// loadAssets reads the embedded files and works out their build.
+func loadAssets(files fs.FS) (*assets, error) {
+	sum := sha256.New()
+	err := fs.WalkDir(files, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(files, path)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(sum, "%s\x00%d\x00", path, len(b))
+		sum.Write(b)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("static files: %w", err)
+	}
+	raw, err := fs.ReadFile(files, "index.html")
+	if err != nil {
+		return nil, fmt.Errorf("static files: %w", err)
+	}
+	build := hex.EncodeToString(sum.Sum(nil))[:16]
+	return &assets{build: build, index: bytes.ReplaceAll(raw, []byte("{{build}}"), []byte(build)), files: files}, nil
+}
+
+// route serves the page, its versioned files, and the files' plain names for pages loaded before a deploy.
+func (a *assets) route(mux *http.ServeMux) {
+	index := func(w http.ResponseWriter, r *http.Request) {
+		// Never kept: the page names the files of the build it came with.
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if _, err := w.Write(a.index); err != nil {
+			return // the browser went away
+		}
+	}
+	mux.HandleFunc("GET /{$}", index)
+	mux.HandleFunc("GET /index.html", index)
+	files := http.FileServerFS(a.files)
+	mux.HandleFunc("GET /assets/{build}/{file}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("build") != a.build || r.PathValue("file") == "index.html" {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, "Not found: Vista has been updated since this page loaded. Reload it.", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = "/" + r.PathValue("file")
+		files.ServeHTTP(w, r2)
+	})
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
-		fileServer.ServeHTTP(w, r)
+		files.ServeHTTP(w, r)
 	})
-	return securityHeaders(mux)
 }
 
 // csp allows only Vista's own files, since source values are put on the page as text.
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-// securityHeaders sets the content security policy and the other safety headers.
-func securityHeaders(next http.Handler) http.Handler {
+// securityHeaders sets the content security policy and the other safety headers, and the build,
+// which tells an open page that Vista was updated under it.
+func securityHeaders(build string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
+		h.Set("X-Vista-Build", build)
 		h.Set("Content-Security-Policy", csp)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
