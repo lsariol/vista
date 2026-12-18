@@ -497,7 +497,7 @@ func tSourcesCoverage() []map[string]any {
 		out = append(out,
 			map[string]any{"source": "cloudflare_access", "partition": "account", "capability": "observed", "state": "ok", "last_success_at": ok, "caught_up_at": ok,
 				"newest_event_at": now.Add(-time.Hour), "note": "Access sign-in decisions; Cloudflare doesn't state this log's retention"},
-			map[string]any{"source": "cloudflare_security", "partition": "zone-test", "capability": "sampled", "state": "ok", "last_success_at": ok, "caught_up_at": ok,
+			map[string]any{"source": "cloudflare_security", "partition": "zone-test", "label": "mobasity.test", "capability": "sampled", "state": "ok", "last_success_at": ok, "caught_up_at": ok,
 				"newest_event_at": now.Add(-2 * time.Hour), "note": "sampled security actions: each stands for sample_interval events"})
 	} else {
 		out = append(out,
@@ -507,7 +507,7 @@ func tSourcesCoverage() []map[string]any {
 				"newest_event_at": nil, "note": "Cloudflare security events are off in the settings"})
 	}
 	if edgeOn() {
-		return append(out, map[string]any{"source": "cloudflare_edge", "partition": "zone-test", "capability": "estimated", "state": "ok", "last_success_at": ok,
+		return append(out, map[string]any{"source": "cloudflare_edge", "partition": "zone-test", "label": "mobasity.test", "capability": "estimated", "state": "ok", "last_success_at": ok,
 			"caught_up_at": now.Truncate(time.Hour), "newest_event_at": now.Truncate(time.Hour).Add(-time.Hour),
 			"note": "every request Cloudflare served, estimated from samples; kept apart from origin counts"})
 	}
@@ -592,10 +592,10 @@ func nullable(s string) any {
 
 // tCounts are a filter's requests, split as Tide splits them.
 type tCounts struct {
-	requests, pageViews, unclassifiedPV, e4, e5 int64
-	classes                                     map[string]int64
-	ai, verified, failed, unidentified          int64
-	agents, categories                          map[string]int64
+	requests, pageViews, unclassifiedPV, e4, e5    int64
+	classes                                        map[string]int64
+	ai, verified, failed, unverified, unidentified int64
+	agents, categories                             map[string]int64
 }
 
 // tCount counts events in a filter: requests from every client, engagement from browsers only.
@@ -638,12 +638,15 @@ func tCount(f tFilter) (c tCounts, visitors map[int]bool, sessions int64) {
 				if a.ai {
 					c.ai++
 				}
-			}
-			switch v.verification {
-			case "verified":
-				c.verified++
-			case "failed":
-				c.failed++
+				// The four add up to the automated requests: unidentified agents can't be verified.
+				switch v.verification {
+				case "verified":
+					c.verified++
+				case "failed":
+					c.failed++
+				default:
+					c.unverified++
+				}
 			}
 		}
 	}
@@ -798,8 +801,9 @@ func tOverview(r *http.Request, f tFilter) (any, error) {
 			"page_views_per_session": pps, "single_page_session_ratio": single, "median_session_duration_s": median,
 			"unclassified_page_views": c.unclassifiedPV},
 		"automated": map[string]any{"requests": change(auto, prevAuto), "share_of_requests": share, "ai_requests": c.ai, "agents": len(c.agents),
-			"verified_requests": c.verified, "failed_verification_requests": c.failed, "unidentified_requests": c.unidentified,
-			"top_agents": orEmpty(topAgents), "categories": named(c.categories)},
+			"verified_requests": c.verified, "failed_verification_requests": c.failed, "unverified_requests": c.unverified,
+			"unidentified_requests": c.unidentified,
+			"top_agents":            orEmpty(topAgents), "categories": named(c.categories)},
 		"ai_referrals": aiReferrals(f), "edge": edge,
 		"requests_without_visitor": unassoc, "requests_excluded": monitorExcluded(f), "responses_5xx": c.e5, "responses_4xx": c.e4,
 		"auth_decisions": auth, "security_events_sampled": sec, "top_projects": top, "top_referrers": named(refs), "trend": tBuckets(f),
@@ -859,7 +863,7 @@ func tTraffic(r *http.Request, f tFilter) (any, error) {
 		}
 		key := e.host + e.path
 		if routes[key] == nil {
-			routes[key] = map[string]any{"project": e.project, "host": e.host, "path": e.path, "requests": int64(0), "page_views": int64(0)}
+			routes[key] = map[string]any{"project": e.project, "host": e.host, "path": e.path, "route": nil, "requests": int64(0), "page_views": int64(0)}
 		}
 		routes[key]["requests"] = routes[key]["requests"].(int64) + 1
 		if e.pageView && classOf(e) == "browser" {
@@ -932,7 +936,17 @@ func orEmpty(v []map[string]any) []map[string]any {
 
 func projectJSON(p tProject) map[string]any {
 	return map[string]any{"id": p.id, "name": p.name, "origin": "config", "aliases": orStrings(p.aliases), "hosts": p.hosts,
-		"services": []string{"site"}, "created_at": tData.start}
+		"services": []string{"site"}, "created_at": tData.start, "instrumentation": instrumentation(p)}
+}
+
+// instrumentation is canonical for a project with a host the origin logs, none for one without.
+func instrumentation(p tProject) map[string]any {
+	for _, l := range tLogged {
+		if l.id == p.id {
+			return map[string]any{"state": "canonical", "requests_from": tData.start, "classified_from": tData.start}
+		}
+	}
+	return map[string]any{"state": "none", "requests_from": nil, "classified_from": nil}
 }
 
 func orStrings(v []string) []string {
@@ -1067,7 +1081,7 @@ func sessionJSON(s tSession) map[string]any {
 	return map[string]any{"id": s.id, "visitor_id": v.id, "visitor_label": v.label, "started_at": s.start, "ended_at": s.end,
 		"observed_duration_s": int64(s.end.Sub(s.start).Seconds()), "events": events, "page_views": pv, "returning": s.returning,
 		"entry": pg(entry), "exit": pg(exit), "referrer": nullable(s.referrer), "referrer_ai_service": nullable(aiServiceOf(s.referrer)),
-		"projects": pl, "traffic_class": v.class, "agent": nullable(v.agent)}
+		"projects": pl, "traffic_class": v.class, "agent": nullable(v.agent), "automation": nil}
 }
 
 func tVisitorDetail(r *http.Request, f tFilter) (any, error) {
@@ -1118,7 +1132,7 @@ func tSessionList(r *http.Request, f tFilter) (any, error) {
 func eventJSON(e tEvent) map[string]any {
 	var vid, vlabel any
 	client := map[string]any{"traffic_class": "unknown", "basis": basisOf(e), "browser": nil, "os": nil, "agent": nil, "agent_category": nil,
-		"agent_token": nil, "verification": nil}
+		"agent_token": nil, "verification": nil, "automation": nil}
 	if e.visitor >= 0 {
 		v := tData.visitors[e.visitor]
 		vid, vlabel = v.id, v.label
@@ -1314,6 +1328,9 @@ func tSourceStatus() []map[string]any {
 			"epoch": nil, "coverage": "unknown", "window_end": nil, "position_at": nil, "caught_up_at": c["caught_up_at"], "delay_seconds": nil, "backfill": nil,
 			"last_success_at": c["last_success_at"], "last_attempt_at": nil, "last_error_at": nil, "last_error": "", "consecutive_failures": 0,
 			"last_batch_ms": nil, "newest_event_at": c["newest_event_at"], "seconds_since_newest_event": nil, "durable": zero, "runtime": nil}
+		if c["label"] != nil {
+			st["label"] = c["label"]
+		}
 		if c["state"] != "disabled" {
 			n := int64(len(tData.events))
 			st["coverage"], st["last_attempt_at"], st["last_batch_ms"], st["position_at"] = c["capability"], now.Add(-20*time.Second), 4, c["caught_up_at"]
@@ -1381,6 +1398,6 @@ func tStorage(r *http.Request, f tFilter) (any, error) {
 			"visitor_ips": 2 << 20, "edge": 9 << 20, "edge_history": 1 << 20, "gaps": 1 << 20, "access_audit": 1 << 19, "storage_samples": 1 << 18, "other": 25 << 20},
 		"estimated_rows": map[string]int64{"events": int64(len(tData.events)), "sessions": int64(len(tData.sessions)), "visitors": int64(len(tData.visitors))},
 		"warn_gb":        4, "urgent_gb": 5, "warning_level": "none", "last_warned_at": nil, "growth_bytes_per_day": 3.7 * (1 << 20), "growth_bytes_per_30_days": 111.0 * (1 << 20),
-		"projected_days_to_warn": 1022.0, "projected_days_to_urgent": 1298.0, "oldest_event": tData.start, "oldest_observation": tData.start, "daily_samples": samples,
+		"projected_days_to_warn": 1022.0, "projected_days_to_urgent": 1298.0, "growth_basis": "samples", "oldest_event": tData.start, "oldest_observation": tData.start, "daily_samples": samples,
 		"notes": []string{"sizes include indexes; nothing is deleted automatically when a threshold is passed"}}, nil
 }

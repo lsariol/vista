@@ -152,7 +152,7 @@ func TestTideSchemaProperties(t *testing.T) {
 		"Engagement": TideEngagement{}, "Event": TideEvent{}, "EventClient": TideEventClient{},
 		"Flow": TideFlow{}, "GapInfo": TideGap{}, "HostBucket": TideHostBucket{}, "HostEdge": TideHostEdge{},
 		"HostOrigin": TideHostOrigin{}, "HostPoint": TideHostPoint{}, "HostProject": TideHostProject{}, "HostTotals": TideHostTotals{},
-		"HostTraffic": TideHostTraffic{}, "Hosts": TideHosts{}, "LandingStats": TideLanding{}, "Latency": TideLatency{},
+		"HostTraffic": TideHostTraffic{}, "Hosts": TideHosts{}, "Instrumentation": TideInstrumentation{}, "LandingStats": TideLanding{}, "Latency": TideLatency{},
 		"ListOfEvent": TideList[TideEvent]{}, "ListOfSessionSummary": TideList[TideSession]{}, "ListOfVisitor": TideList[TideVisitor]{},
 		"NamedCount": TideNamedCount{}, "Overlap": TideOverlap{}, "Overview": TideOverview{}, "Page": TidePage{},
 		"Project": TideProject{}, "ProjectDetail": TideProjectDetail{}, "ProjectStats": TideProjectStats{},

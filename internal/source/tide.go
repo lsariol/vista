@@ -307,6 +307,7 @@ type TideSourceCoverage struct {
 	Partition     string     `json:"partition"`
 	Capability    string     `json:"capability"` // full_within_scope, observed, sampled, estimated or disabled
 	State         string     `json:"state"`      // ok, behind, degraded, stale, unknown or disabled
+	Label         string     `json:"label,omitempty"`
 	LastSuccessAt *time.Time `json:"last_success_at"`
 	CaughtUpAt    *time.Time `json:"caught_up_at"`
 	NewestEventAt *time.Time `json:"newest_event_at"`
@@ -391,6 +392,7 @@ type TideAutomatedBrief struct {
 	Agents       int64            `json:"agents"`
 	Verified     int64            `json:"verified_requests"`
 	Failed       int64            `json:"failed_verification_requests"`
+	Unverified   int64            `json:"unverified_requests"`
 	Unidentified int64            `json:"unidentified_requests"`
 	TopAgents    []TideAgentCount `json:"top_agents"`
 	Categories   []TideNamedCount `json:"categories"`
@@ -490,6 +492,7 @@ type TideRoute struct {
 	Project   *string `json:"project"`
 	Host      *string `json:"host"`
 	Path      string  `json:"path"`
+	Route     *string `json:"route"` // a hint at the route pattern; the path is what was asked for
 	Requests  int64   `json:"requests"`
 	PageViews int64   `json:"page_views"`
 }
@@ -531,6 +534,15 @@ type TideProject struct {
 	Hosts    []string  `json:"hosts"`
 	Services []string  `json:"services"`
 	Created  time.Time `json:"created_at"`
+	// Instrumentation is how the project's request lines can be counted; absent before Tide v0.1.3.
+	Instrumentation *TideInstrumentation `json:"instrumentation,omitempty"`
+}
+
+// TideInstrumentation is canonical (full client information), legacy (requests only) or none, with when each began.
+type TideInstrumentation struct {
+	State          string     `json:"state"`
+	RequestsFrom   *time.Time `json:"requests_from"`
+	ClassifiedFrom *time.Time `json:"classified_from"`
 }
 
 // TideProjectStats is a project's counts in the range; page views, visitors and sessions are browsers'.
@@ -617,6 +629,7 @@ type TideSession struct {
 	Projects     []string  `json:"projects"`
 	Class        string    `json:"traffic_class"` // browser, automated, other or unknown
 	Agent        *string   `json:"agent"`
+	Automation   *string   `json:"automation"` // probe or rapid: undeclared automation and the rule that caught it
 }
 
 // TidePage is a host and path in a project.
@@ -690,6 +703,7 @@ type TideEventClient struct {
 	Category     *string `json:"agent_category"`
 	Token        *string `json:"agent_token"`
 	Verification *string `json:"verification"` // verified, failed or unverified
+	Automation   *string `json:"automation"`   // probe or rapid: undeclared automation and the rule that caught it
 }
 
 // TideRef links an event to its source record; Blackbox keeps lines 30 days.
@@ -926,6 +940,7 @@ type TideSourceStatus struct {
 	Partition           string              `json:"partition"`
 	Capability          string              `json:"capability"` // full_within_scope, observed, sampled, estimated, backfill, reference or disabled
 	State               string              `json:"state"`      // ok, behind, degraded, stale, unknown or disabled
+	Label               string              `json:"label,omitempty"`
 	Note                string              `json:"note,omitempty"`
 	Epoch               *string             `json:"epoch"`
 	Coverage            string              `json:"coverage"`
@@ -1006,6 +1021,7 @@ type TideStorage struct {
 	GrowthPerMonth    *float64            `json:"growth_bytes_per_30_days"`
 	DaysToWarn        *float64            `json:"projected_days_to_warn"`
 	DaysToUrgent      *float64            `json:"projected_days_to_urgent"`
+	GrowthBasis       string              `json:"growth_basis,omitempty"` // samples, stored_data or none; absent before Tide v0.1.3
 	OldestEvent       *time.Time          `json:"oldest_event"`
 	OldestObservation *time.Time          `json:"oldest_observation"`
 	Samples           []TideStorageSample `json:"daily_samples"`
