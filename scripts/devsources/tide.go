@@ -33,7 +33,22 @@ var tProjects = []tProject{
 	{"lucassariol", "Personal site", []string{"lucassariol-web"}, []string{"lucassariol.test"}, []string{"/", "/writing", "/writing/one-server", "/now"}},
 	{"lys", "Lys", nil, []string{"lys.test"}, []string{"/", "/commands", "/invite"}},
 	{"rill", "Rill", []string{"rill-web"}, []string{"rill.test"}, []string{"/", "/download", "/changelog"}},
+	{"plop", "Plop", nil, []string{"plop.test"}, []string{"/"}},
 }
+
+// tLogged is the projects Tide reads request lines for: those with a host the origin logs.
+var tLogged = func() []tProject {
+	var out []tProject
+	for _, p := range tProjects {
+		for _, h := range tEdgeHosts {
+			if h.project == p.id && h.origin {
+				out = append(out, p)
+				break
+			}
+		}
+	}
+	return out
+}()
 
 type tVisitor struct {
 	id, label, ip        string
@@ -142,7 +157,7 @@ func buildTide(now time.Time) {
 			if vi < 6 && k == 0 {
 				start = now.Add(-time.Duration(5+vi*9) * time.Minute) // a few live journeys
 			}
-			p := tProjects[rng.Intn(len(tProjects))]
+			p := tLogged[rng.Intn(len(tLogged))]
 			sess := tSession{visitor: vi, start: start}
 			if v.class == "browser" {
 				sess.referrer = referrers[rng.Intn(len(referrers))]
@@ -215,7 +230,7 @@ func buildTide(now time.Time) {
 				t = t.Add(gap)
 				// Move to another project now and then: what the cross-project views show.
 				if rng.Intn(3) == 0 {
-					p = tProjects[rng.Intn(len(tProjects))]
+					p = tLogged[rng.Intn(len(tLogged))]
 					page = p.paths[0]
 				} else {
 					page = p.paths[rng.Intn(len(p.paths))]
