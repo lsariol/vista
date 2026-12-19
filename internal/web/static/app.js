@@ -438,7 +438,13 @@
 
   // loadOverview reads the Overview's data and updates the problem count, Spark's state and the sources' status.
   async function loadOverview({ countOnly = false, signal } = {}) {
-    const o = await api(`/api/v1/overview?range=${encodeURIComponent(state.range)}`, { signal });
+    let o;
+    try {
+      o = await api(`/api/v1/overview?range=${encodeURIComponent(state.range)}`, { signal });
+    } catch (err) {
+      if (!err || err.name !== 'AbortError') showShellUnknown(err);
+      throw err;
+    }
     state.overview = o;
     if (!countOnly) setUpdated(o.generated_at);
     const serious = o.attention.filter((a) => a.level === 'down' || a.level === 'degraded').length;
@@ -465,6 +471,16 @@
     el.className = `top-status ${st.bad.some((x) => x.state === 'unavailable') ? 'bad' : st.bad.length ? 'warn' : ''}`;
     put(el, h('i', { class: 'sdot', 'aria-hidden': 'true' }), st.text);
     el.title = st.title;
+  }
+
+  // showShellUnknown marks the sidebar and top bar as not current when the Overview can't be read.
+  function showShellUnknown(err) {
+    $('#wsIco').className = 'ws-ico unknown';
+    $('#wsState').textContent = 'State unknown';
+    const el = $('#topStatus');
+    el.className = 'top-status warn';
+    put(el, h('i', { class: 'sdot', 'aria-hidden': 'true' }), 'Sources\' state unknown');
+    el.title = `${err.message} Vista tries again shortly.`;
   }
 
   // sourcesState says how many sources answer, which don't, and how many aren't connected.
