@@ -392,7 +392,7 @@ type TideAutomatedBrief struct {
 	Agents       int64            `json:"agents"`
 	Verified     int64            `json:"verified_requests"`
 	Failed       int64            `json:"failed_verification_requests"`
-	Unverified   int64            `json:"unverified_requests"`
+	Unverified   *int64           `json:"unverified_requests"` // absent before Tide v0.1.3: unknown, not zero
 	Unidentified int64            `json:"unidentified_requests"`
 	TopAgents    []TideAgentCount `json:"top_agents"`
 	Categories   []TideNamedCount `json:"categories"`
