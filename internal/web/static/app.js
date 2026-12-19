@@ -2193,10 +2193,14 @@
 
   // renderIncidents is the Incidents page.
   async function renderIncidents({ page, params, signal }) {
-    const [inc, ov] = await Promise.all([api('/api/v1/incidents', { signal }), state.overview ? Promise.resolve({ value: state.overview }) : soft(loadOverview({ signal }))]);
+    // Current states are read with the page, so what's active now is as fresh as the history beside it.
+    const [inc, ov] = await Promise.all([api('/api/v1/incidents', { signal }), soft(loadOverview({ countOnly: true, signal }))]);
     setUpdated(inc.generated_at);
     const o = ov.value;
-    const active = o ? o.projects.filter((p) => p.state === 'down' || p.state === 'degraded') : null;
+    // Only Sonar's latest answer says what's active: an old one, or none, leaves it unknown rather than zero.
+    const current = !!(o && o.projects.length && !o.projects.some((p) => p.last_known));
+    const active = current ? o.projects.filter((p) => p.state === 'down' || p.state === 'degraded') : null;
+    const unknownNow = current ? o.projects.filter((p) => p.state === 'unknown').length : 0;
     const project = params.get('project') || '', which = params.get('state') || '';
     const nav = (changes) => { state.pages.incidents = 0; location.hash = hashFor('incidents', { project, state: which, ...changes }); };
     const rows = (inc.incidents || []).filter((i) => (!project || i.project === project) && (!which || i.state === which));
@@ -2225,12 +2229,14 @@
     return [
       heading(page, inc.overall ? h('span', { class: 'pill', title: 'Public projects, last 30 days' }, `Public projects: ${fmtUptime(inc.overall)} up, 30 days`) : null),
       sourceWarnings(inc.sources),
-      !active ? banner('neutral', 'info', 'Current states are unknown', 'Sonar\'s current states couldn\'t be read.')
+      !active ? banner('neutral', 'info', 'Current states are unknown', o && o.projects.length
+        ? 'Sonar isn\'t answering, so what\'s active now isn\'t known. The history below is its last answer.' : 'Sonar\'s current states couldn\'t be read.')
         : active.length ? banner(active.some((p) => p.state === 'down') ? 'down' : 'warn', 'alert', `${plural(active.length, 'project is', 'projects are')} down or degraded now`,
           active.map((p, i) => [i ? ' · ' : '', h('button', { type: 'button', class: 'link-btn', onclick: () => openProject(p.name) }, `${p.name} ${LABEL[p.state].toLowerCase()}`)]))
-          : banner('', 'check', 'No active incidents', 'Every project Sonar reports is up now.'),
+          : unknownNow ? banner('neutral', 'info', 'No project is down or degraded now', `${plural(unknownNow, 'project\'s state is', 'projects\' states are')} unknown.`)
+            : banner('', 'check', 'No active incidents', 'Every project Sonar reports is up now.'),
       h('div', { class: 'grid g4' },
-        tile('Active now', 'alert', active ? h('span', { class: active.length ? 'red' : '' }, fmtCount(active.length)) : '—', 'Down or degraded now'),
+        tile('Active now', 'alert', active ? h('span', { class: active.length ? 'red' : '' }, fmtCount(active.length)) : '—', active ? 'Down or degraded now' : 'Unknown while Sonar isn\'t answering'),
         tile('Incidents, 30 days', 'bell', inc.incidents ? fmtCount(inc.incidents.length) : '—', inc.incidents ? 'Down or degraded spells' : 'Sonar\'s state changes can\'t be read'),
         tile('Affected project-days, 90 days', 'chart', fmtCount(inc.days.length), `${plural(perProject.size, 'project', 'projects')} affected`),
         tile('Observed, 30 days', 'gauge', isNum(avgCov) ? fmtPct(avgCov, avgCov >= 99.5 ? 1 : 0) : '—', 'Average share of time Sonar observed')),
@@ -2319,7 +2325,7 @@
   }
 
   // ---------- Start ----------
-  const USES_OVERVIEW = new Set(['overview', 'projects', 'spark', 'sources']);
+  const USES_OVERVIEW = new Set(['overview', 'projects', 'spark', 'sources', 'incidents']);
 
   // start draws the page and wires up the controls.
   function start() {
