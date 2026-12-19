@@ -260,6 +260,10 @@ func TestTideErrors(t *testing.T) {
 	if e := tideError(401, strings.NewReader(`{"error":{"code":"unauthorized","message":"x"}}`)); !strings.Contains(e.Message, TideTokenKey) {
 		t.Errorf("401 doesn't name the Cove key: %s", e.Message)
 	}
+	hold := `{"error":{"code":"on_hold","message":"Tide is on hold for maintenance: it serves no data until hold is off in its settings"}}`
+	if e := tideError(503, strings.NewReader(hold)); e.Code != "on_hold" || strings.HasPrefix(e.Message, "Tide: Tide") {
+		t.Errorf("hold names Tide once: %+v", e)
+	}
 }
 
 // tideStandIn serves fixtures by path and records what Vista asked.

@@ -1207,7 +1207,7 @@
 
   // ---------- Automated ----------
 
-  // verificationRow splits a count by verification, each part a link that filters by it.
+  // verificationBar splits a count by verification, each part a link that filters by it.
   function verificationBar(params, sub, v) {
     const total = v.verified + v.failed + v.unverified + v.unidentified;
     if (!total) return h('div', { class: 'muted small' }, 'No automated requests.');

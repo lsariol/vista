@@ -1057,7 +1057,7 @@
     const notes = [
       ec.detailed_from ? `Edge estimates since ${fmtFull(ec.detailed_from)}${ec.historical_from ? `; hours before that imported from ${ec.historical_sources.join(' and ') || 'an earlier collector'}, with requests, server errors and bytes only` : ''}.`
         : 'No edge figures: Tide\'s edge source hasn\'t read yet or is off.',
-      hours && edgeHours < hours ? `${plural(hours - edgeHours, 'hour', 'hours')} of this range ${hours - edgeHours === 1 ? 'has' : 'have'} no edge figures: unknown, not zero. A ${t.bucket} with none is a gap in the trend.` : '',
+      hours && edgeHours < hours ? `${plural(hours - edgeHours, 'hour', 'hours')} of this range ${hours - edgeHours === 1 ? 'has' : 'have'} no edge figures: unknown, not zero. ${t.bucket === 'hour' ? 'An' : 'A'} ${t.bucket} with none is a gap in the trend.` : '',
       imported ? `${plural(imported, 'hour', 'hours')} in this range ${imported === 1 ? 'is' : 'are'} imported.` : '',
       t.coverage.state !== 'complete_within_observed_scope' ? (t.coverage.notes || []).join('; ') : '',
     ].filter(Boolean);
