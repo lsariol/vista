@@ -44,6 +44,9 @@
     target: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
     bars: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
     search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
+    check: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.5l2.5 2.5L16 9.5',
+    info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 8h.01',
+    arrow: 'M5 12h14M13 6l6 6-6 6',
   };
   // icon is a line icon by name.
   function icon(name, size = 18) {
@@ -167,8 +170,10 @@
     warn: 'Warning', info: 'Note',
   };
   // badge is a state's dot and label.
+  const TONE = { healthy: 'green', ok: 'green', operational: 'green', available: 'green', updating: 'blue', degraded: 'amber', warn: 'amber', stale: 'amber',
+    down: 'red', unavailable: 'red' };
   function badge(state, text) {
-    return h('span', { class: 'state' }, h('i', { class: `dot ${state}` }), h('span', { class: `t-${state}` }, text || LABEL[state] || state));
+    return h('span', { class: `badge ${TONE[state] || 'gray'}` }, h('i', { class: 'bdot', 'aria-hidden': 'true' }), text || LABEL[state] || state);
   }
   // projectBadge is a project's state, with the last known one when Sonar is stale.
   function projectBadge(p) {
@@ -179,6 +184,7 @@
     return badge(p.state);
   }
 
+  // ---------- API ----------
   // ---------- API ----------
 
   // api reads Vista's JSON API, throwing its error message on failure.
@@ -202,6 +208,11 @@
     if (body === null) throw new Error('Vista sent an unreadable answer. If your sign-in has expired, reload the page.');
     return body;
   }
+  // soft turns a failed read into its error, so one part of a page can fail alone.
+  const soft = (p) => p.then((value) => ({ value }), (err) => {
+    if (err && err.name === 'AbortError') throw err;
+    return { err };
+  });
 
   // ---------- Updates ----------
 
@@ -219,7 +230,7 @@
     if (!newBuild) return false;
     let tried = '';
     try { tried = sessionStorage.getItem('vista.reloadedFor') || ''; } catch { /* private window */ }
-    if (tried !== newBuild && !userBusy() && $('#drawerBackdrop').hidden) {
+    if (tried !== newBuild && !userBusy() && $('#drawerBackdrop').hidden && $('#searchOverlay').hidden) {
       try { sessionStorage.setItem('vista.reloadedFor', newBuild); } catch { /* private window */ }
       location.reload();
       return true;
@@ -238,23 +249,30 @@
     overview: null,
     projectFilter: '',
     projectStatus: 'all',
+    projectType: 'all',
     containerFilter: '',
     containerStatus: 'all',
+    containersAll: false,
     topBy: 'cpu',
     sorts: {},
+    pages: {},
+    drawerTab: 'overview',
     token: 0,
   };
+  // rangeSel is the range menu; each page that uses it puts it in its heading.
+  const rangeSel = $('#range');
 
   // ---------- Pages and routing ----------
-  // ownRange marks a page the top bar's range doesn't apply to: it has its own, or fixed periods. The menu is hidden there.
+  // ownRange marks a page the shared range doesn't apply to: it has its own, or fixed periods. The menu isn't shown there.
+  const GROUPS = { ops: 'Operations', inv: 'Investigation' };
   const PAGES = [
-    { id: 'overview', label: 'Overview', icon: 'home', render: renderOverview, auto: true, sub: 'What needs attention on Spark and its projects' },
-    { id: 'projects', label: 'Projects', icon: 'box', render: renderProjects, auto: true, sub: 'Every project Sonar watches, with its version and availability' },
-    { id: 'spark', label: 'Spark', icon: 'server', render: renderSpark, auto: true, sub: 'The server itself: its resources and the infrastructure every project relies on' },
-    { id: 'activity', label: 'Activity', icon: 'pulse', render: renderActivity, auto: true, sub: 'Deploys, health changes, errors and log gaps on one timeline' },
-    { id: 'logs', label: 'Logs', icon: 'logs', render: renderLogs, auto: false, ownRange: true, sub: 'Search what every container wrote, kept by Blackbox' },
-    { id: 'incidents', label: 'Incidents', icon: 'bell', render: renderIncidents, auto: true, ownRange: true, sub: 'Availability and the days projects were down or degraded' },
-    { id: 'sources', label: 'Sources', icon: 'layers', render: renderSources, auto: true, ownRange: true, sub: 'Where Vista\'s information comes from, and how fresh it is' },
+    { id: 'overview', label: 'Overview', icon: 'home', group: 'ops', render: renderOverview, auto: true, sub: 'What needs attention on Spark and its projects' },
+    { id: 'projects', label: 'Projects', icon: 'box', group: 'ops', render: renderProjects, auto: true, sub: 'Every project Sonar watches: health, version, availability and errors' },
+    { id: 'spark', label: 'Spark', icon: 'server', group: 'ops', render: renderSpark, auto: true, sub: 'The server itself: its resources and the infrastructure every project relies on' },
+    { id: 'activity', label: 'Activity', icon: 'pulse', group: 'ops', render: renderActivity, auto: true, sub: 'Deploys, health changes, errors and log gaps on one timeline' },
+    { id: 'incidents', label: 'Incidents', icon: 'bell', group: 'ops', render: renderIncidents, auto: true, ownRange: true, sub: 'When projects were down or degraded, and their availability' },
+    { id: 'logs', label: 'Logs', icon: 'logs', group: 'inv', render: renderLogs, auto: false, ownRange: true, sub: 'Search what every container wrote, kept by Blackbox for 30 days' },
+    { id: 'sources', label: 'Sources', icon: 'layers', group: 'inv', render: renderSources, auto: true, ownRange: true, sub: 'Where Vista\'s information comes from, and how fresh it is' },
   ];
 
   // parseHash is the page, argument and parameters in the address.
@@ -271,12 +289,30 @@
     return `#/${page}${qs ? `?${qs}` : ''}`;
   };
 
-  // buildNav draws the page links.
+  // buildNav draws the page links in their groups.
   function buildNav() {
-    put($('#nav'), ...PAGES.map((p) => h('a', { href: `#/${p.id}`, 'data-page': p.id, 'aria-label': p.label, title: p.label },
-      h('span', { class: 'nav-ico', 'aria-hidden': 'true' }, icon(p.icon)),
-      h('span', { class: 'nav-label' }, p.label),
-      p.id === 'overview' ? h('span', { class: 'nav-count', id: 'navCount', hidden: true }) : null)));
+    const out = [];
+    let group = '';
+    for (const p of PAGES) {
+      if (p.group !== group) { group = p.group; out.push(h('div', { class: 'nav-group' }, GROUPS[group] || '')); }
+      out.push(h('a', { href: `#/${p.id}`, 'data-page': p.id, title: p.label },
+        h('span', { class: 'nav-ico', 'aria-hidden': 'true' }, icon(p.icon)),
+        h('span', { class: 'nav-label' }, p.label),
+        p.id === 'overview' ? h('span', { class: 'nav-count', id: 'navCount', hidden: true }) : null));
+    }
+    put($('#nav'), ...out);
+  }
+
+  // setCrumb shows where the page is: Spark, the page, and any view inside it.
+  function setCrumb(...parts) {
+    const { page } = parseHash();
+    const all = [[page.label, parts.length ? `#/${page.id}` : null], ...parts];
+    const out = [h('span', { class: 'crumb-root' }, 'Spark')];
+    all.forEach(([label, href], i) => {
+      out.push(h('span', { class: 'crumb-sep', 'aria-hidden': 'true' }, '›'));
+      out.push(i === all.length - 1 ? h('strong', { 'aria-current': 'page' }, label) : href ? h('a', { href }, label) : h('span', null, label));
+    });
+    put($('#crumb'), ...out);
   }
 
   // route draws the page the address names, keeping the old page if a refresh fails.
@@ -291,13 +327,14 @@
       if (a.dataset.page === page.id) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
     });
+    closeMenu();
     const linkedRange = ['1h', '24h', '7d', '30d'].includes(params.get('range')) ? params.get('range') : '';
     // Activity and Logs keep their own range; on the other pages a linked range becomes state.range.
     if (linkedRange && page.id !== 'activity' && page.id !== 'logs') state.range = linkedRange;
-    $('#range').value = linkedRange || state.range;
-    $('#range').hidden = !!page.ownRange;
+    rangeSel.value = linkedRange || state.range;
     state.pageTitle = page.id === 'overview' ? 'Vista' : `${page.label} · Vista`;
     setTitle();
+    if (!quiet) setCrumb();
     const target = $('#page');
     if (!quiet) put(target, skeleton());
     $('#refresh').classList.add('busy');
@@ -313,7 +350,7 @@
         setRefreshError(err.message);
         return;
       }
-      nodes = [heading(page), h('div', { class: 'error-box' }, err.message)];
+      nodes = [heading(page), h('div', { class: 'error-box', role: 'alert' }, err.message)];
     }
     if (token !== state.token) return; // a newer navigation won
     $('#refresh').classList.remove('busy');
@@ -374,16 +411,21 @@
     const box = (cls) => h('div', { class: `skel ${cls}` });
     return h('div', { class: 'skeleton', 'aria-busy': 'true', 'aria-label': 'Loading' },
       box('skel-title'), box('skel-sub'),
-      h('div', { class: 'grid grid-kpis' }, [1, 2, 3, 4, 5, 6].map(() => box('skel-tile'))),
-      h('div', { class: 'grid grid-2-1' }, box('skel-panel'), box('skel-panel')),
-      h('div', { class: 'grid grid-3' }, box('skel-panel short'), box('skel-panel short'), box('skel-panel short')));
+      h('div', { class: 'grid g6' }, [1, 2, 3, 4, 5, 6].map(() => box('skel-tile'))),
+      h('div', { class: 'grid split' }, box('skel-panel'), box('skel-panel')),
+      h('div', { class: 'grid g3' }, box('skel-panel short'), box('skel-panel short'), box('skel-panel short')));
   }
 
-  // heading is a page's title and subtitle, with optional controls.
-  function heading(page, extra) {
-    return h('div', { class: 'heading' },
-      h('div', null, h('h1', null, page.label), h('div', { class: 'subtitle' }, page.sub)),
-      extra || null);
+  // heading is a page's title and subtitle, its controls, and the range menu where the range applies.
+  function heading(page, extra, { title, sub } = {}) {
+    const tools = [extra || null];
+    if (!page.ownRange) {
+      rangeSel.hidden = false;
+      tools.push(rangeSel);
+    }
+    return h('div', { class: 'page-head heading' },
+      h('div', null, h('h1', null, title || page.label), h('p', null, sub || page.sub)),
+      h('div', { class: 'page-tools' }, tools));
   }
 
   // setUpdated shows when the page's data was generated.
@@ -394,9 +436,9 @@
     el.title = iso ? `${fmtFull(iso)}. Vista refreshes every 30 seconds while you aren't typing or reading something you opened.` : '';
   }
 
-  // loadOverview reads the Overview's data and updates the problem count.
-  async function loadOverview({ countOnly = false } = {}) {
-    const o = await api(`/api/v1/overview?range=${encodeURIComponent(state.range)}`);
+  // loadOverview reads the Overview's data and updates the problem count, Spark's state and the sources' status.
+  async function loadOverview({ countOnly = false, signal } = {}) {
+    const o = await api(`/api/v1/overview?range=${encodeURIComponent(state.range)}`, { signal });
     state.overview = o;
     if (!countOnly) setUpdated(o.generated_at);
     const serious = o.attention.filter((a) => a.level === 'down' || a.level === 'degraded').length;
@@ -408,34 +450,154 @@
     }
     state.problems = serious;
     setTitle();
+    showShellStatus(o);
     return o;
+  }
+
+  // showShellStatus puts Spark's state in the sidebar and the sources' state in the top bar.
+  function showShellStatus(o) {
+    const sp = o.spark.state;
+    $('#wsIco').className = `ws-ico ${sp}`;
+    put($('#wsIco'), icon('server', 16));
+    $('#wsState').textContent = { healthy: 'Operational', degraded: 'Degraded', down: 'Down', updating: 'Updating' }[sp] || 'State unknown';
+    const st = sourcesState(o.sources);
+    const el = $('#topStatus');
+    el.className = `top-status ${st.bad.some((x) => x.state === 'unavailable') ? 'bad' : st.bad.length ? 'warn' : ''}`;
+    put(el, h('i', { class: 'sdot', 'aria-hidden': 'true' }), st.text);
+    el.title = st.title;
+  }
+
+  // sourcesState says how many sources answer, which don't, and how many aren't connected.
+  function sourcesState(sources) {
+    const bad = sources.filter((x) => x.state === 'unavailable' || x.state === 'stale');
+    const off = sources.filter((x) => x.state === 'not_connected').length;
+    const on = sources.length - off;
+    return {
+      bad, off, on, ok: on - bad.length,
+      text: bad.length ? `${bad.map((x) => x.name).join(', ')} not answering` : `${on} of ${on} sources answering`,
+      title: [bad.length ? `${on - bad.length} of ${on} connected sources answering.` : 'Every connected source is answering.',
+        off ? `${plural(off, 'source isn\'t', 'sources aren\'t')} connected.` : ''].filter(Boolean).join(' '),
+    };
+  }
+
+  // ---------- Search ----------
+
+  // searchItems is what the search dialog offers for a query: pages, views, projects and a log search.
+  function searchItems(q) {
+    const t = q.trim().toLowerCase();
+    const match = (s) => !t || s.toLowerCase().includes(t);
+    const items = [];
+    for (const p of PAGES) {
+      if (match(p.label) || match(p.sub)) items.push({ group: 'Pages', label: p.label, hint: p.sub, href: `#/${p.id}`, icon: p.icon });
+      for (const [label, href] of p.links || []) if (t && match(`${p.label} ${label}`)) items.push({ group: 'Pages', label: `${p.label} › ${label}`, href, icon: p.icon });
+    }
+    const projects = state.overview ? state.overview.projects : [];
+    for (const p of projects) {
+      if (t && match(p.name)) items.push({ group: 'Projects', label: p.name, hint: LABEL[p.state] || p.state, icon: 'box', run: () => openProject(p.name) });
+    }
+    if (t) items.push({ group: 'Logs', label: `Find “${q.trim()}” in the logs`, hint: 'Last 24 hours', icon: 'search', href: hashFor('logs', { q: q.trim(), range: '24h' }) });
+    return items.slice(0, 14);
+  }
+
+  // drawSearch lists the results, the chosen one marked.
+  function drawSearch() {
+    const items = searchItems($('#search').value);
+    state.searchItems = items;
+    state.searchPick = Math.min(state.searchPick || 0, Math.max(0, items.length - 1));
+    const out = [];
+    let group = '';
+    items.forEach((x, i) => {
+      if (x.group !== group) { group = x.group; out.push(h('div', { class: 'modal-group', role: 'presentation' }, group)); }
+      out.push(h('button', { type: 'button', class: 'modal-item', role: 'option', id: `sr-${i}`, 'aria-selected': String(i === state.searchPick), tabindex: -1,
+        onclick: () => pickSearch(i), onmousemove: () => { if (state.searchPick !== i) { state.searchPick = i; drawSearch(); } } },
+      icon(x.icon, 15), x.label, x.hint ? h('span', { class: 'muted' }, x.hint) : null));
+    });
+    if (!items.length) out.push(h('div', { class: 'empty' }, 'Type a page, a project, or text to find in the logs.'));
+    put($('#searchResults'), ...out);
+    $('#search').setAttribute('aria-activedescendant', items.length ? `sr-${state.searchPick}` : '');
+  }
+  // pickSearch opens a result.
+  function pickSearch(i) {
+    const x = state.searchItems[i];
+    if (!x) return;
+    closeSearch(false);
+    if (x.run) x.run();
+    else location.hash = x.href;
+  }
+  // openSearch opens the search dialog.
+  function openSearch() {
+    if (!$('#drawerBackdrop').hidden) closeDrawer();
+    state.searchOpener = document.activeElement;
+    $('#searchOverlay').hidden = false;
+    $('#search').value = '';
+    state.searchPick = 0;
+    drawSearch();
+    $('#search').focus();
+  }
+  // closeSearch closes it, focusing what opened it unless a result took over.
+  function closeSearch(refocusOpener = true) {
+    if ($('#searchOverlay').hidden) return;
+    $('#searchOverlay').hidden = true;
+    if (!refocusOpener) return;
+    // Opened from the keyboard shortcut, nothing had focus: the search button stands in.
+    const o = state.searchOpener;
+    if (o && o !== document.body && o.isConnected) o.focus();
+    else $('#searchOpen').focus();
+  }
+
+  // closeMenu closes the small screen's menu.
+  function closeMenu() {
+    $('#sidebar').classList.remove('open');
+    $('#menuBtn').setAttribute('aria-expanded', 'false');
   }
 
   // ---------- Shared pieces ----------
 
-  // sourcesPill says whether every source is answering.
-  function sourcesPill(sources) {
-    const bad = sources.filter((x) => x.state === 'unavailable' || x.state === 'stale');
-    if (bad.length) {
-      return h('a', { href: '#/sources', class: 'pill warn' }, '● ', `${bad.map((x) => x.name).join(', ')} not answering`);
-    }
-    const off = sources.filter((x) => x.state === 'not_connected').length;
-    return h('a', { href: '#/sources', class: 'pill' }, '● ', off ? `Sources answering · ${off} not connected` : 'All sources answering');
+  // tile is a stat tile: a label with its icon, a value, a line under it and an optional trend or bar.
+  function tile(title, ico, big, small, extra, link) {
+    const spark = [extra].flat(Infinity).some((x) => x instanceof SVGElement && x.classList.contains('spark-area'));
+    return h('article', { class: `card kpi${spark ? ' has-spark' : ''}` },
+      h('div', { class: 'kpi-label' }, link ? h('a', { href: link }, title) : h('span', null, title), h('span', { class: 'kpi-icon' }, icon(ico, 16))),
+      h('div', { class: 'kpi-val' }, big),
+      h('div', { class: 'kpi-sub' }, small || ''),
+      extra || null);
   }
 
-  // tile is one of the Overview's stat tiles.
-  function tile(title, ico, big, small, extra, link) {
-    return h('article', { class: 'card kpi' },
-      h('div', { class: 'kpi-top' }, link ? h('a', { href: link }, title) : title),
-      h('div', { class: 'kpi-body' }, h('span', { class: 'kpi-ico' }, icon(ico, 30)),
-        h('div', { class: 'kpi-values' }, h('div', { class: 'big' }, big), small ? h('div', { class: 'small' }, small) : null)),
-      extra || null);
+  // banner is a page's one-line summary: all clear, a warning or a problem.
+  function banner(kind, ico, title, sub, end) {
+    return h('div', { class: `banner ${kind}`, role: 'status' },
+      h('span', { class: 'banner-ico' }, icon(ico, 17)),
+      h('div', { class: 'banner-body' }, h('strong', null, title), sub ? h('div', { class: 'banner-sub' }, sub) : null),
+      end || null);
+  }
+
+  // segment is a row of buttons choosing one of a few views.
+  function segment(label, options, value, choose) {
+    return h('div', { class: 'segment', role: 'group', 'aria-label': label }, options.map(([v, text]) => h('button', {
+      type: 'button', class: 'seg', 'aria-pressed': String(v === value), 'data-fk': `${label}-${v}`, onclick: () => choose(v) }, text)));
+  }
+
+  // paged shows one page of rows with Previous and Next, remembering the page per list.
+  function paged(id, rows, size, drawRows) {
+    const pages = Math.max(1, Math.ceil(rows.length / size));
+    const i = Math.min(state.pages[id] || 0, pages - 1);
+    const body = drawRows(rows.slice(i * size, (i + 1) * size));
+    if (rows.length <= size) return { body, foot: null };
+    const go = (n) => { state.pages[id] = n; route({ quiet: true }); };
+    return {
+      body,
+      foot: h('div', { class: 'table-footer' },
+        h('span', null, `${fmtCount(i * size + 1)}–${fmtCount(Math.min(rows.length, (i + 1) * size))} of ${fmtCount(rows.length)}`),
+        h('div', { class: 'pages' },
+          h('button', { class: 'btn small', type: 'button', disabled: i === 0, 'data-fk': `${id}-prev`, onclick: () => go(i - 1) }, 'Previous'),
+          h('span', null, `Page ${i + 1} of ${pages}`),
+          h('button', { class: 'btn small', type: 'button', disabled: i >= pages - 1, 'data-fk': `${id}-next`, onclick: () => go(i + 1) }, 'Next'))),
+    };
   }
 
   // sparkArea is a small filled trend, scaled to its own range so movement shows.
   let sparkId = 0;
-  // sparkArea is a small filled trend, scaled to its own range so movement shows.
-  function sparkArea(values, color) {
+  function sparkArea(values, color, label) {
     const W = 120, H = 34;
     const nums = values.filter(isNum);
     let lo = Math.min(...nums), hi = Math.max(...nums);
@@ -443,13 +605,14 @@
     lo -= pad; hi += pad;
     const pts = values.map((v, i) => (isNum(v) ? [i / Math.max(1, values.length - 1) * W, H - 1 - (v - lo) / (hi - lo) * (H - 3)] : null));
     const svg = s('svg', { class: 'spark-area', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+    if (label) svg.append(s('title', null, label));
     const id = `sg${++sparkId}`;
     svg.append(s('defs', null, s('linearGradient', { id, x1: 0, y1: 0, x2: 0, y2: 1 },
-      s('stop', { offset: '0%', 'stop-color': color, 'stop-opacity': 0.35 }), s('stop', { offset: '100%', 'stop-color': color, 'stop-opacity': 0 }))));
+      s('stop', { offset: '0%', 'stop-color': color, 'stop-opacity': 0.3 }), s('stop', { offset: '100%', 'stop-color': color, 'stop-opacity': 0 }))));
     for (const seg of segments(pts.map((p) => (p ? { x: p[0], y: p[1], v: 1 } : { v: null })))) {
       const line = seg.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
       svg.append(s('path', { d: `${line} L${seg[seg.length - 1].x.toFixed(1)},${H} L${seg[0].x.toFixed(1)},${H} Z`, fill: `url(#${id})` }),
-        s('path', { d: line, fill: 'none', stroke: color, 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke' }));
+        s('path', { d: line, fill: 'none', stroke: color, 'stroke-width': 1.6, 'vector-effect': 'non-scaling-stroke' }));
     }
     return svg;
   }
@@ -457,7 +620,6 @@
   // rowOpens makes a table row open something by click, Enter or Space, and reachable with Tab.
   const rowOpens = (open, label) => ({ class: 'clickable', tabindex: 0, title: label, 'data-fk': label,
     onclick: open, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } } });
-
   // STATE_RANK orders states worst first.
   const STATE_RANK = { down: 0, degraded: 1, unknown: 2, updating: 3, healthy: 4 };
   // sortRows orders rows by the table's chosen column, unknown values last.
@@ -524,7 +686,8 @@
     const wrap = h('div', { class: 'chart-wrap' });
     let lastW = 0;
     const ro = new ResizeObserver(() => {
-      if (!wrap.isConnected) { ro.disconnect(); return; }
+      // Built before its page is shown, it waits; drawn and then removed, it stops.
+      if (!wrap.isConnected) { if (lastW) ro.disconnect(); return; }
       const w = Math.floor(wrap.clientWidth);
       if (w > 0 && w !== lastW) { lastW = w; drawChart(wrap, w, opts); }
     });
@@ -691,7 +854,11 @@
     ];
   }
 
-  const COLORS = { cpu: '#30a7ff', mem: '#ae75fc', disk: '#20d58a', rx: '#30a7ff', tx: '#20d58a', err: '#fc526b', warn: '#ffbe45' };
+  // SERIES is the chart palette, checked for color-blind separation on the panel color; a chart's series take its slots in order.
+  const SERIES = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+  // STATUS colors mean a state, never a series.
+  const STATUS = { good: '#0aac23', warning: '#fbb315', critical: '#dc3c3d' };
+  const COLORS = { cpu: SERIES[0], mem: SERIES[1], disk: SERIES[2], rx: SERIES[0], tx: SERIES[1], err: STATUS.critical, warn: SERIES[3] };
 
   // mainInterface is the host's network link: the first with current rates.
   function mainInterface(host) {
@@ -731,8 +898,7 @@
       networkChart(host),
       name ? null : h('p', { class: 'note' }, 'Sonar hasn\'t read the host\'s network yet.'));
   }
-
-  // panelHead is a panel's icon, title and optional extra.
+  // ---------- Cards ----------
   const panelHead = (ico, title, extra) => h('div', { class: 'panel-head' },
     h('div', { class: 'panel-title' }, iconFor(ico), title), extra || null);
 
@@ -773,12 +939,12 @@
     if (d && disk) {
       const t = disk.totals;
       const share = (b) => b / d.total * 100;
-      if (isNum(t.data_bytes)) rows.push(meter('Data folders', share(t.data_bytes), fmtBytes(t.data_bytes), '#ffa53d'));
-      rows.push(meter('Images', share(t.image_bytes), fmtBytes(t.image_bytes), '#30a7ff'));
-      rows.push(meter('Volumes', share(t.volume_bytes), fmtBytes(t.volume_bytes), '#ae75fc'));
-      rows.push(meter('Build cache', share(t.build_cache_bytes), fmtBytes(t.build_cache_bytes), '#8397b0'));
+      if (isNum(t.data_bytes)) rows.push(meter('Data folders', share(t.data_bytes), fmtBytes(t.data_bytes), SERIES[1]));
+      rows.push(meter('Images', share(t.image_bytes), fmtBytes(t.image_bytes), SERIES[0]));
+      rows.push(meter('Volumes', share(t.volume_bytes), fmtBytes(t.volume_bytes), SERIES[2]));
+      rows.push(meter('Build cache', share(t.build_cache_bytes), fmtBytes(t.build_cache_bytes), SERIES[3]));
     }
-    if (logs && logs.max_bytes) rows.push(meter('Logs (cap)', logs.stored_bytes / logs.max_bytes * 100, `${fmtBytes(logs.stored_bytes)} / ${fmtBytes(logs.max_bytes)}`, '#20d58a'));
+    if (logs && logs.max_bytes) rows.push(meter('Logs (cap)', logs.stored_bytes / logs.max_bytes * 100, `${fmtBytes(logs.stored_bytes)} / ${fmtBytes(logs.max_bytes)}`, SERIES[4]));
     return h('article', { class: 'card panel' },
       panelHead('◫', 'Disk usage', disk ? h('span', { class: 'muted', title: fmtFull(disk.measured_at) }, `measured ${ago(disk.measured_at)}`) : null),
       rows.length ? h('div', { class: 'bars' }, rows) : h('div', { class: 'empty' }, 'Sonar hasn\'t measured the disk yet, or can\'t be read.'),
@@ -911,91 +1077,67 @@
     draw();
     return h('article', { class: 'card panel' }, head, sources.length ? wrap : h('div', { class: 'empty' }, 'Blackbox holds no lines yet.'));
   }
-
-  // sparkHealthCard is Spark's state from Sonar's conditions, with the reasons.
-  function sparkHealthCard(spark) {
-    return h('article', { class: 'card panel' },
-      panelHead('ϟ', 'Spark health'),
-      h('div', { class: `big t-${spark.state}` }, '● ', LABEL[spark.state]),
-      spark.reasons.length ? h('ul', { class: 'notes' }, spark.reasons.map((r) => h('li', null, r))) : null,
-      spark.conditions.length
-        ? h('div', { class: 'section' }, spark.conditions.map((c) => h('div', { class: 'attn' },
-          h('i', { class: `dot ${c.level === 'critical' ? 'down' : 'warn'}` }),
-          h('div', { class: 'attn-body' }, h('div', { class: 'attn-title' }, c.message)),
-          h('div', { class: 'attn-meta', title: fmtFull(c.since) }, `since ${ago(c.since)}`))))
-        : spark.state === 'healthy' ? h('p', { class: 'note' }, 'Sonar reports no conditions on the server.') : null,
-      spark.collectors.length ? h('div', { class: 'chips' }, spark.collectors.map((c) => h('span', {
-        class: `chip ${c.state === 'available' ? 'ok' : c.state === 'unsupported' ? 'off' : 'warn'}`,
-        title: c.error || (c.last_ok ? `Last reading ${fmtFull(c.last_ok)}` : c.state),
-      }, c.name))) : null);
-  }
-
-  // donut is the projects by state, as a ring.
-  function donut(t) {
-    const parts = [['healthy', t.healthy, '#20d58a'], ['updating', t.updating, '#299dff'], ['degraded', t.degraded, '#ffbe45'], ['down', t.down, '#fc526b'], ['unknown', t.unknown, '#8397b0']];
-    const r = 52, c = 2 * Math.PI * r;
-    const svg = s('svg', { viewBox: '0 0 140 140', class: 'donut', role: 'img', 'aria-label': `${t.total} projects: ${parts.filter((p) => p[1]).map((p) => `${p[1]} ${p[0]}`).join(', ') || 'none'}` },
-      s('circle', { cx: 70, cy: 70, r, stroke: '#20354e', 'stroke-width': 17, fill: 'none' }));
-    let offset = 0;
-    for (const [, n, color] of parts) {
-      if (!n || !t.total) continue;
-      const len = c * n / t.total;
-      svg.append(s('circle', { cx: 70, cy: 70, r, stroke: color, 'stroke-width': 17, fill: 'none', 'stroke-dasharray': `${len} ${c - len}`, 'stroke-dashoffset': -offset, transform: 'rotate(-90 70 70)' }));
-      offset += len;
-    }
-    svg.append(s('text', { x: 70, y: 72, 'font-size': 26, 'text-anchor': 'middle', 'font-weight': 700, fill: '#edf5ff' }, String(t.total)),
-      s('text', { x: 70, y: 90, 'font-size': 12, 'text-anchor': 'middle', fill: '#c5d2e4' }, 'Projects'));
-    return h('div', { class: 'donut-area' }, svg,
-      h('div', { class: 'legend-list' }, parts.filter(([k, n]) => n || k !== 'updating').map(([k, n]) => h('div', null, badge(k, `${n} ${LABEL[k]}`)))));
-  }
-
   // ---------- Overview ----------
 
-  // renderOverview is the Overview page.
-  async function renderOverview({ page }) {
-    const o = await loadOverview();
+  // renderOverview is the Overview page: health, resources, what changed, and what needs attention.
+  async function renderOverview({ page, signal }) {
+    const [o, act] = await Promise.all([loadOverview({ signal }), soft(api(`/api/v1/activity?range=${encodeURIComponent(state.range)}`, { signal }))]);
     const host = o.host, n = host.now;
-    const cores = n && n.core_pcts ? n.core_pcts.length : 0;
+    const cores = coreCount(o);
     const pts = host.points;
     const net = mainInterface(host);
-    const ctrs = o.containers;
-    const running = ctrs ? ctrs.filter((c) => c.state === 'running').length : 0;
     const disk = n && n.disk;
     const rx = net.now ? net.now.rx_bytes_per_s : null, tx = net.now ? net.now.tx_bytes_per_s : null;
-
-    // The big figures are Sonar's latest reading; the line under each is the chosen range.
-    const trend = (values, color) => [sparkArea(values, color), h('div', { class: 'kpi-note' }, `Line: ${rangeLabel(host.range).toLowerCase()}`)];
-    const tiles = h('div', { class: 'grid grid-kpis' },
-      tile('Spark health', 'pulse', h('span', { class: `t-${o.spark.state}` }, h('i', { class: `dot lg ${o.spark.state}` }), ' ', LABEL[o.spark.state]),
-        o.spark.state !== 'unknown' && n ? h('span', { title: `Up ${fmtDuration(n.uptime_seconds)}` }, `Up ${n.uptime_seconds >= 86400
-          ? `${Math.floor(n.uptime_seconds / 86400)} d ${Math.floor((n.uptime_seconds % 86400) / 3600)} h` : fmtDuration(n.uptime_seconds)}`) : (o.spark.reasons[0] || ''), null, '#/spark'),
-      tile('Containers', 'box', ctrs ? `${running} / ${ctrs.length}` : '—', ctrs ? 'Running' : 'Sonar can\'t be read',
-        ctrs && ctrs.length ? h('div', { class: 'progress' }, h('span', { style: { width: `${running / ctrs.length * 100}%`, background: 'var(--green)' } })) : null),
-      tile('CPU usage', 'cpu', n ? fmtPct(n.cpu_pct) : '—', n && cores && isNum(n.cpu_pct) ? `Now, of all ${cores} cores (${(n.cpu_pct / 100 * cores).toFixed(1)} busy)` : n ? 'Now' : '',
-        trend(pts.map((p) => (p.cpu_pct ? p.cpu_pct.avg : null)), COLORS.cpu)),
-      tile('Memory usage', 'memory', n && n.memory_total ? fmtPct(n.memory_used_pct) : '—', n && n.memory_total ? `Now, ${fmtBytes(n.memory_used)} / ${fmtBytes(n.memory_total)}` : '',
-        trend(pts.map((p) => (p.mem_used_pct ? p.mem_used_pct.avg : null)), COLORS.mem)),
-      tile('Disk usage', 'disk', disk ? fmtPct(disk.used_pct) : '—', disk ? `Now, ${fmtBytes(disk.used)} / ${fmtBytes(disk.total)}` : '',
-        trend(pts.map((p) => (isNum(p.disk_used_bytes) && p.disk_total_bytes ? p.disk_used_bytes / p.disk_total_bytes * 100 : null)), COLORS.disk)),
-      tile('Network (total)', 'network', isNum(rx) && isNum(tx) ? fmtBits(rx + tx) : '—', isNum(rx) ? `Now, ↓ ${fmtBits(rx)}  ↑ ${fmtBits(tx)}` : '',
-        trend(net.series ? net.series.points.map((p) => (p.minutes ? (p.rx_bytes + p.tx_bytes) / (p.minutes * 60) : null)) : [], COLORS.rx)));
+    const t = o.totals;
+    const line = `Line: ${rangeLabel(host.range).toLowerCase()}`;
+    const errs = o.errors ? o.errors.totals.reduce((a, x) => ({ error: a.error + x.error, warn: a.warn + x.warn }), { error: 0, warn: 0 }) : null;
+    const others = ['degraded', 'down', 'unknown', 'updating'].filter((k) => t[k]).map((k) => `${t[k]} ${LABEL[k].toLowerCase()}`);
+    const tiles = h('div', { class: 'grid g6' },
+      tile('Project health', 'box', t.total ? h('span', null, `${t.healthy}`, h('span', { class: 'muted' }, ` / ${t.total}`)) : '—',
+        t.total ? (others.length ? others.join(' · ') : 'Every project healthy') : 'Sonar can\'t be read', t.total ? progress(t) : null, '#/projects'),
+      tile('CPU', 'cpu', n ? fmtPct(n.cpu_pct) : '—', n ? (cores ? `Now, of all ${cores} cores` : 'Now') : 'Sonar can\'t be read',
+        sparkArea(pts.map((p) => (p.cpu_pct ? p.cpu_pct.avg : null)), COLORS.cpu, line), '#/spark'),
+      tile('Memory', 'memory', n && n.memory_total ? fmtPct(n.memory_used_pct) : '—', n && n.memory_total ? `${fmtBytes(n.memory_used)} of ${fmtBytes(n.memory_total)}` : '',
+        sparkArea(pts.map((p) => (p.mem_used_pct ? p.mem_used_pct.avg : null)), COLORS.cpu, line), '#/spark'),
+      tile('Disk', 'disk', disk ? fmtPct(disk.used_pct) : '—', disk ? `${fmtBytes(disk.used)} of ${fmtBytes(disk.total)}` : '',
+        sparkArea(pts.map((p) => (isNum(p.disk_used_bytes) && p.disk_total_bytes ? p.disk_used_bytes / p.disk_total_bytes * 100 : null)), COLORS.cpu, line), '#/spark'),
+      tile('Network I/O', 'network', isNum(rx) && isNum(tx) ? fmtBits(rx + tx) : '—', isNum(rx) ? `↓ ${fmtBits(rx)} · ↑ ${fmtBits(tx)}` : '',
+        sparkArea(net.series ? net.series.points.map((p) => (p.minutes ? (p.rx_bytes + p.tx_bytes) / (p.minutes * 60) : null)) : [], COLORS.cpu, line), '#/spark'),
+      tile(`Errors, ${shortRange(state.range)}`, 'errors', errs ? h('span', { class: errs.error ? 'red' : '' }, fmtCount(errs.error)) : '—',
+        errs ? `${plural(errs.warn, 'warning', 'warnings')}, from Blackbox` : 'Blackbox can\'t be read', null, hashFor('logs', { level: 'error', range: state.range })));
 
     return [
-      heading(page, sourcesPill(o.sources)),
-      problemBanner(o.attention),
+      heading(page),
+      healthBanner(o),
       tiles,
-      h('div', { class: 'grid grid-2-1' },
-        h('article', { class: 'card panel' }, panelHead('〽', 'System resource usage', h('span', { class: 'muted' }, rangeLabel(host.range))), hostChart(host, { height: 230 })),
-        topContainersCard(ctrs, cores)),
-      h('div', { class: 'grid grid-3' }, serverCard(host, ctrs), diskCard(host, o.disk, o.logs), networkCard(host)),
-      containersCard(ctrs, cores),
-      h('div', { class: 'grid grid-3' }, attentionPanel(o.attention),
-        h('article', { class: 'card panel' }, panelHead('◇', 'Project status', h('a', { href: '#/projects' }, 'All projects')), donut(o.totals)),
-        loadCard(n)),
-      h('div', { class: 'grid grid-1-1' }, deploysPanel(host), errorsCard(o.errors, host.range)),
-      h('p', { class: 'note' }, 'States, the server, containers and uptime come from Sonar; errors and logs from Blackbox; deploys from Lighthouse. ',
-        'Anything a source can\'t say is shown as unknown or “—”, never as zero or healthy.'),
+      h('div', { class: 'grid split' },
+        h('article', { class: 'card panel' }, panelHead('〽', h('span', null, 'Host resources ', h('span', { class: 'sub' }, rangeLabel(host.range))), h('a', { href: '#/spark' }, 'Spark')),
+          hostChart(host, { height: 230 })),
+        topContainersCard(o.containers, cores)),
+      h('div', { class: 'grid split' }, recentActivityCard(act, o), attentionCard(o)),
+      containersCard(o.containers, cores),
+      h('div', { class: 'footer-note' },
+        h('span', null, 'States, the server and containers come from Sonar; errors and logs from Blackbox; deploys from Lighthouse. Anything a source can\'t say is shown as unknown or “—”, never as zero or healthy.'),
+        h('a', { href: '#/sources' }, 'Sources')),
     ];
+  }
+
+  // healthBanner sums up Spark in one line: all clear, a problem, a source not answering, or unknown.
+  function healthBanner(o) {
+    const serious = o.attention.filter((a) => a.level === 'down' || a.level === 'degraded');
+    if (serious.length) return problemBanner(o.attention);
+    const t = o.totals;
+    const st = sourcesState(o.sources);
+    const running = o.containers ? o.containers.filter((c) => c.state === 'running').length : null;
+    const facts = [t.total ? `${plural(t.healthy, 'project', 'projects')} healthy` : '', running != null ? `${plural(running, 'container', 'containers')} running` : '',
+      `${st.ok} of ${st.on} sources answering`].filter(Boolean).join(' · ');
+    const view = h('a', { class: 'banner-link', href: '#/sources' }, 'View sources');
+    if (st.bad.length) {
+      return banner('warn', 'alert', `${st.bad.map((x) => x.name).join(' and ')} ${st.bad.length === 1 ? 'isn\'t' : 'aren\'t'} answering`,
+        `What ${st.bad.length === 1 ? 'it reports' : 'they report'} is its last answer or unknown, never healthy. ${facts}`, view);
+    }
+    if (o.spark.state === 'healthy' && t.total && t.healthy + t.updating === t.total) return banner('', 'check', 'All systems operational', facts, view);
+    return banner('neutral', 'info', o.spark.state === 'unknown' ? 'Spark\'s state is unknown' : 'Some states are unknown', `${o.spark.reasons[0] || 'Sonar hasn\'t reported every project.'} ${facts}`, view);
   }
 
   // cpuShare is a container's CPU as a share of the whole host, or of one core when the core count isn't known.
@@ -1003,19 +1145,21 @@
   // netRate is a container's network traffic in and out together.
   const netRate = (c) => (isNum(c.usage.net_rx_bytes_per_s) ? c.usage.net_rx_bytes_per_s + (c.usage.net_tx_bytes_per_s || 0) : null);
 
-  // topContainersCard is the five containers using the most CPU, memory or network.
+  // topContainersCard is the five containers using the most CPU, memory or network now.
   function topContainersCard(ctrs, cores) {
     const body = h('div', { class: 'bars top-list' });
     const by = {
-      cpu: { label: 'CPU usage', value: (c) => cpuShare(c, cores), fmt: (v) => fmtPct(v, 1) },
+      cpu: { label: 'CPU', value: (c) => cpuShare(c, cores), fmt: (v) => fmtPct(v, 1) },
       memory: { label: 'Memory', value: (c) => c.usage.memory_bytes, fmt: fmtBytes },
       network: { label: 'Network', value: netRate, fmt: fmtBits },
     };
     const note = h('p', { class: 'note' });
+    const seg = h('div');
     const draw = () => {
       const m = by[state.topBy];
       note.textContent = { cpu: cores ? `Now. CPU is a share of all ${cores} cores.` : 'Now. CPU is a share of one core.',
         memory: 'Memory in use now.', network: 'Traffic in and out now.' }[state.topBy];
+      put(seg, segment('Measure', Object.entries(by).map(([k, x]) => [k, x.label]), state.topBy, (v) => { state.topBy = v; draw(); }));
       const list = (ctrs || []).map((c) => ({ c, v: m.value(c) })).filter((x) => isNum(x.v)).sort((a, b) => b.v - a.v).slice(0, 5);
       const max = list.length ? list[0].v : 1;
       put(body, ...(list.length ? list.map(({ c, v }) => h('div', { class: 'top-row', title: `${c.project}/${c.service}` },
@@ -1025,26 +1169,81 @@
         : [h('div', { class: 'empty' }, ctrs ? 'Sonar has no measurements yet.' : 'Sonar can\'t be read.')]));
     };
     draw();
-    const pick = h('select', { class: 'select', 'aria-label': 'Measure', onchange: (e) => { state.topBy = e.target.value; draw(); } },
-      Object.entries(by).map(([k, m]) => h('option', { value: k, selected: k === state.topBy }, m.label)));
-    return h('article', { class: 'card panel' }, panelHead('▥', h('span', null, 'Container resource usage ', h('span', { class: 'muted' }, '(Top 5)')), pick), body, note);
+    return h('article', { class: 'card panel' }, panelHead('▥', 'Top resource consumers', seg), body, note);
   }
 
-  // containersCard is every container with its state, use and restarts, filtered and sorted.
+  // eventTone is the color of an event's mark.
+  function eventTone(e) {
+    if (e.kind === 'deploy') return 'green';
+    if (e.kind === 'deploy_failed') return 'red';
+    if (e.kind === 'log_gap') return 'amber';
+    if (e.kind === 'state') return /down$/.test(e.title) ? 'red' : /degraded$/.test(e.title) ? 'amber' : 'purple';
+    return '';
+  }
+  const KINDS = { deploy: 'Deploy', deploy_failed: 'Failed deploy', state: 'Health change', log_gap: 'Log gap' };
+
+  // eventItem is one timeline event with its links: logs around it, its project and a deploy's steps.
+  function eventItem(e, { compact = false } = {}) {
+    return h('div', { class: 'event' },
+      h('span', { class: `event-mark ${eventTone(e)}`, 'aria-hidden': 'true' }),
+      h('div', { class: 'event-main' },
+        h('div', { class: 'event-title' }, e.title),
+        h('div', { class: 'event-detail' }, [KINDS[e.kind] || e.kind, e.detail, compact ? '' : e.source].filter(Boolean).join(' · ')),
+        h('div', { class: 'event-actions' },
+          e.deploy_id ? stepsToggle(e.deploy_id) : null,
+          e.link ? h('a', { href: e.link }, 'Logs around it') : null,
+          e.project ? h('button', { type: 'button', class: 'link-btn', onclick: () => openProject(e.project) }, 'Project') : null)),
+      h('time', { class: 'event-time', datetime: e.at, title: fmtFull(e.at) }, compact ? ago(e.at) : fmtTime(e.at)));
+  }
+
+  // recentActivityCard is the newest events on the Activity timeline.
+  function recentActivityCard(act) {
+    const head = panelHead('⌁', 'Recent activity', h('a', { href: hashFor('activity', {}) }, 'All activity'));
+    if (act.err) return h('article', { class: 'card panel' }, head, h('div', { class: 'empty' }, act.err.message));
+    const list = act.value.events.slice(0, 6);
+    return h('article', { class: 'card panel' }, head,
+      list.length ? h('div', { class: 'timeline-list' }, list.map((e) => eventItem(e, { compact: true })))
+        : h('div', { class: 'empty' }, `Nothing happened in the ${rangeLabel(state.range).toLowerCase()}, as far as the connected sources know.`));
+  }
+
+  // attentionCard is what needs attention, then the most repeated errors.
+  function attentionCard(o) {
+    const items = o.attention, errors = o.errors;
+    return h('article', { class: 'card panel', id: 'attention' },
+      panelHead('♧', 'Attention and recent errors', h('a', { href: hashFor('logs', { level: 'error', range: state.range }) }, 'Error lines')),
+      items.length ? items.slice(0, 8).map(attnRow)
+        : h('div', { class: 'all-clear' }, icon('check', 16), 'Nothing needs attention: every source is answering and every project is healthy.'),
+      items.length > 8 ? h('div', { class: 'muted small' }, `and ${items.length - 8} more`) : null,
+      errors && errors.groups && errors.groups.length ? [
+        h('div', { class: 'eyebrow section-gap' }, `Repeated errors, ${rangeLabel(state.range).toLowerCase()}`),
+        errors.groups.slice(0, 4).map((g) => h('div', { class: 'attn' },
+          h('span', { class: 'count-pill' }, `×${fmtCount(g.count)}`),
+          h('div', { class: 'attn-body' }, h('a', { href: hashFor('logs', { around: g.newest_id }), class: 'attn-title mono-ish' }, g.fingerprint),
+            h('div', { class: 'attn-detail' }, `${g.project || g.service} · first ${ago(g.first_seen)}`)),
+          h('div', { class: 'attn-meta', title: fmtFull(g.last_seen) }, ago(g.last_seen)))),
+      ] : !errors ? h('p', { class: 'note' }, 'Blackbox can\'t be read, so errors aren\'t shown.') : null);
+  }
+  // attnRow is one thing that needs attention.
+  const attnRow = (a) => h('div', { class: 'attn' },
+    h('i', { class: `dot ${a.level}`, title: LABEL[a.level] || a.level }),
+    h('div', { class: 'attn-body' }, h('div', { class: 'attn-title' }, attnTitle(a)), a.detail ? h('div', { class: 'attn-detail' }, a.detail) : null),
+    h('div', { class: 'attn-meta' }, a.source, a.at ? h('div', { title: fmtFull(a.at) }, ago(a.at)) : null));
+
+  // containersCard is the containers with their state and use: problems and the busiest first, eight until asked for all.
   function containersCard(ctrs, cores) {
     const wrap = h('div', { class: 'scroll-x' });
-    const count = h('span', { class: 'muted' });
+    const count = h('span', { class: 'sub' });
+    const foot = h('div');
     const uptime = (c) => (c.state === 'running' && c.started_at ? Date.now() - Date.parse(c.started_at) : null);
     const health = (c) => (c.state !== 'running' ? 0 : c.health === 'unhealthy' ? 1 : c.health === 'starting' ? 2 : 3);
     const cols = [
-      { key: 'name', label: 'Name', sort: (c) => c.name || c.service, cell: (c) => h('td', { class: 'name-cell' }, c.name || c.service) },
-      { key: 'project', label: 'Project', sort: (c) => c.project, cell: (c) => h('td', { class: 'muted' }, c.project) },
+      { key: 'name', label: 'Container', sort: (c) => c.name || c.service, cell: (c) => h('td', { class: 'name-cell' }, c.name || c.service, h('div', { class: 'cov' }, c.project)) },
       { key: 'status', label: 'Status', sort: health, cell: (c) => h('td', null, containerBadge(c)) },
-      { key: 'image', label: 'Image', sort: (c) => c.image, cell: (c) => h('td', { class: 'mono muted clip', title: c.image }, c.image) },
       { key: 'cpu', label: 'CPU', num: true, title: cores ? `Share of all ${cores} cores, now` : 'Share of one core, now', sort: (c) => cpuShare(c, cores),
         cell: (c) => h('td', { class: 'num' }, fmtPct(cpuShare(c, cores), 1)) },
-      { key: 'memory', label: 'Memory', num: true, title: 'Used / limit', sort: (c) => c.usage.memory_bytes ?? null,
-        cell: (c) => h('td', { class: 'num' }, fmtBytes(c.usage.memory_bytes), h('span', { class: 'muted' }, c.memory_limit ? ` / ${fmtBytes(c.memory_limit)}` : ' / no limit')) },
+      { key: 'image', label: 'Image', sort: (c) => c.image, cell: (c) => h('td', { class: 'mono muted clip', title: c.image }, c.image) },
+      { key: 'memory', label: 'Memory', num: true, title: 'In use, of its limit', sort: (c) => c.usage.memory_bytes ?? null,
+        cell: (c) => h('td', { class: 'num' }, fmtBytes(c.usage.memory_bytes), h('div', { class: 'cov' }, c.memory_limit ? `of ${fmtBytes(c.memory_limit)}` : 'no limit')) },
       { key: 'net', label: 'Network', num: true, title: 'Received ↓ and sent ↑, now', sort: netRate,
         cell: (c) => h('td', { class: 'num' }, isNum(c.usage.net_rx_bytes_per_s) ? `↓ ${fmtBits(c.usage.net_rx_bytes_per_s)} ↑ ${fmtBits(c.usage.net_tx_bytes_per_s)}` : '—') },
       { key: 'disk', label: 'Disk I/O', num: true, title: 'Read and written, now', sort: (c) => (isNum(c.usage.blk_read_bytes_per_s) ? c.usage.blk_read_bytes_per_s + (c.usage.blk_write_bytes_per_s || 0) : null),
@@ -1059,67 +1258,33 @@
       const q = state.containerFilter.trim().toLowerCase();
       let rows = (ctrs || []).filter((c) => `${c.name} ${c.project} ${c.image}`.toLowerCase().includes(q))
         .filter((c) => state.containerStatus === 'all' || (state.containerStatus === 'running' ? health(c) === 3 : health(c) < 3));
-      // The page's own order: problems first, then the busiest.
       rows = rows.sort((a, b) => health(a) - health(b) || (cpuShare(b, cores) || 0) - (cpuShare(a, cores) || 0));
       rows = sortRows('containers', rows, cols);
-      count.textContent = ctrs ? plural(rows.length, 'container', 'containers') : '';
+      const shown = state.containersAll || q ? rows : rows.slice(0, 8);
+      count.textContent = ctrs ? `${plural(rows.length, 'container', 'containers')}${ctrs.length !== rows.length ? ` of ${ctrs.length}` : ''}` : '';
       put(wrap, h('table', { class: 'table containers' }, h('thead', null, sortHeader('containers', cols, draw)),
-        h('tbody', null, rows.length ? rows.map((c) => h('tr', rowOpens(() => openProject(c.project), `Open ${c.project}`), cols.map((col) => col.cell(c))))
+        h('tbody', null, shown.length ? shown.map((c) => h('tr', rowOpens(() => openProject(c.project), `Open ${c.project}`), cols.map((col) => col.cell(c))))
           : h('tr', null, h('td', { colspan: cols.length, class: 'empty' }, ctrs ? 'No containers match.' : 'Sonar can\'t be read.')))));
+      put(foot, rows.length > 8 && !q ? h('div', { class: 'table-footer' },
+        h('span', null, state.containersAll ? `All ${rows.length} shown` : `8 of ${rows.length} shown: problems first, then the busiest`),
+        h('button', { class: 'btn small', type: 'button', 'data-fk': 'containers-all', onclick: () => { state.containersAll = !state.containersAll; draw(); } },
+          state.containersAll ? 'Show fewer' : `Show all ${rows.length} containers`)) : null);
     };
     draw();
-    const search = h('label', { class: 'search-box small-box' }, icon('search', 15),
-      h('input', { type: 'search', placeholder: 'Search containers…', 'aria-label': 'Search containers', value: state.containerFilter,
+    const search = h('label', { class: 'search-box' }, icon('search', 14),
+      h('input', { type: 'search', placeholder: 'Find a container…', 'aria-label': 'Find a container', value: state.containerFilter,
         oninput: (e) => { state.containerFilter = e.target.value; draw(); } }));
     const status = h('select', { class: 'select', 'aria-label': 'Container status', onchange: (e) => { state.containerStatus = e.target.value; draw(); } },
       [['all', 'All statuses'], ['running', 'Running and healthy'], ['problem', 'Stopped or unhealthy']].map(([v, l]) => h('option', { value: v, selected: v === state.containerStatus }, l)));
     return h('article', { class: 'card panel grid' },
-      panelHead('◇', h('span', null, 'Containers ', count), h('div', { class: 'panel-tools' }, search, status)), wrap);
-  }
-
-  // loadCard is the load average and each core's use.
-  function loadCard(n) {
-    return h('article', { class: 'card panel' }, panelHead('▣', 'System load'),
-      n ? [
-        h('div', { class: 'eyebrow' }, 'Load average'),
-        h('div', { class: 'load-grid' }, [['1 min', n.load1], ['5 min', n.load5], ['15 min', n.load15]].map(([l, v]) => h('div', null,
-          h('div', { class: `big ${n.core_pcts && v > n.core_pcts.length ? 'yellow' : ''}` }, v.toFixed(2)), h('div', { class: 'small' }, l)))),
-        n.core_pcts && n.core_pcts.length ? [
-          h('div', { class: 'eyebrow' }, `Each of the ${n.core_pcts.length} cores now`),
-          h('div', { class: 'cores' }, n.core_pcts.map((c, i) => h('span', { class: 'core', title: `Core ${i + 1}: ${fmtPct(c, 1)}` },
-            h('span', { style: { height: `${Math.max(3, Math.min(100, c))}%` } })))),
-        ] : null,
-        n.swap_total ? meter('Swap', n.swap_used / n.swap_total * 100, `${fmtBytes(n.swap_used)} / ${fmtBytes(n.swap_total)}`) : kv('Swap', 'None'),
-      ] : h('div', { class: 'empty' }, 'Sonar hasn\'t read the host yet, or can\'t be read.'));
-  }
-
-  // errorsCard is the projects with the most error lines, and the repeated errors.
-  function errorsCard(errors, range) {
-    const head = panelHead('⚠', `Errors, ${rangeLabel(range).toLowerCase()}`, h('a', { href: hashFor('logs', { level: 'error', range }) }, 'Error lines in Logs'));
-    if (!errors) return h('article', { class: 'card panel' }, head, h('div', { class: 'empty' }, 'Blackbox can\'t be read.'));
-    const totals = errors.totals.filter((t) => t.error > 0).sort((a, b) => b.error - a.error).slice(0, 6);
-    const max = totals.length ? totals[0].error : 1;
-    return h('article', { class: 'card panel' }, head,
-      totals.length ? h('div', { class: 'bars top-list' }, totals.map((t) => h('div', { class: 'top-row' },
-        t.project ? h('button', { class: 'link-btn top-name', type: 'button', onclick: () => openProject(t.project) }, t.project) : h('span', { class: 'top-name muted' }, 'no project'),
-        h('div', { class: 'bar-track' }, h('div', { class: 'bar-fill bad', style: { width: `${Math.max(2, t.error / max * 100)}%` } })),
-        h('span', { class: 'bar-value' }, `${fmtCount(t.error)}${t.warn ? ` · ${fmtCount(t.warn)} warn` : ''}`))))
-        : h('div', { class: 'all-clear' }, h('i', { class: 'dot healthy' }), 'No error lines in this range.'),
-      errors.groups && errors.groups.length ? [
-        h('div', { class: 'eyebrow section-gap' }, `Repeated errors${errors.total_groups > errors.groups.length ? `, the ${errors.groups.length} most frequent of ${fmtCount(errors.total_groups)}` : ''}`),
-        errors.groups.slice(0, 5).map((g) => h('div', { class: 'attn' },
-          h('span', { class: 'count-pill' }, `×${fmtCount(g.count)}`),
-          h('div', { class: 'attn-body' }, h('a', { href: hashFor('logs', { around: g.newest_id }), class: 'attn-title mono-ish' }, g.fingerprint),
-            h('div', { class: 'attn-detail' }, `${g.project || g.service} · first ${ago(g.first_seen)}`)),
-          h('div', { class: 'attn-meta', title: fmtFull(g.last_seen) }, ago(g.last_seen)))),
-      ] : null);
+      panelHead('◇', h('span', null, 'Containers ', count), h('div', { class: 'panel-tools' }, search, status)), wrap, foot);
   }
 
   // progress is the projects by state, as a bar.
   function progress(t) {
     const bar = h('div', { class: 'progress', role: 'img', 'aria-label': `${t.healthy} of ${t.total} healthy` });
     if (!t.total) return bar;
-    for (const [k, color] of [['healthy', '#20d58a'], ['updating', '#299dff'], ['degraded', '#ffbe45'], ['down', '#fc526b'], ['unknown', '#8397b0']]) {
+    for (const [k, color] of [['healthy', 'var(--green)'], ['updating', 'var(--accent)'], ['degraded', 'var(--amber)'], ['down', 'var(--red)'], ['unknown', 'var(--grey)']]) {
       if (t[k]) bar.append(h('span', { style: { width: `${t[k] / t.total * 100}%`, background: color } }));
     }
     return bar;
@@ -1128,7 +1293,7 @@
   // storageBar is Blackbox's storage against its cap.
   function storageBar(l) {
     const pct = Math.min(100, l.stored_bytes / l.max_bytes * 100);
-    const fill = pct > 90 ? '#fc526b' : pct > 75 ? '#ffbe45' : '#20d58a';
+    const fill = pct > 90 ? STATUS.critical : pct > 75 ? STATUS.warning : SERIES[0];
     return h('div', { class: 'progress', title: `${pct.toFixed(0)}% of Blackbox's cap` }, h('span', { style: { width: `${pct}%`, background: fill } }));
   }
 
@@ -1148,53 +1313,15 @@
     const serious = items.filter((a) => a.level === 'down' || a.level === 'degraded');
     if (!serious.length) return null;
     const worst = serious.some((a) => a.level === 'down') ? 'down' : 'degraded';
-    return h('div', { class: `banner ${worst}`, role: 'status' },
-      h('span', { class: 'banner-ico' }, icon('alert', 18)),
-      h('div', { class: 'banner-body' },
-        h('strong', null, `${plural(serious.length, 'problem needs', 'problems need')} attention: `),
-        serious.slice(0, 4).map((a, i) => [i ? ' · ' : '', attnTitle(a)]),
-        serious.length > 4 ? ` and ${serious.length - 4} more` : ''),
-      h('a', { class: 'banner-link', href: '#attention', onclick: (e) => {
-        e.preventDefault();
+    return banner(worst, 'alert', `${plural(serious.length, 'problem needs', 'problems need')} attention`,
+      [serious.slice(0, 4).map((a, i) => [i ? ' · ' : '', attnTitle(a)]), serious.length > 4 ? ` and ${serious.length - 4} more` : ''],
+      // The list is on the Overview: scroll to it there, go to it elsewhere.
+      h('a', { class: 'banner-link', href: '#/overview', onclick: (e) => {
         const el = document.getElementById('attention');
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      } }, 'Everything that needs attention'));
-  }
-
-  // attentionPanel is what needs attention, most serious first.
-  function attentionPanel(items) {
-    const body = items.length
-      ? items.slice(0, 12).map((a) => h('div', { class: 'attn' },
-        h('i', { class: `dot ${a.level}`, title: LABEL[a.level] || a.level }),
-        h('div', { class: 'attn-body' },
-          h('div', { class: 'attn-title' }, attnTitle(a)),
-          a.detail ? h('div', { class: 'attn-detail' }, a.detail) : null),
-        h('div', { class: 'attn-meta' }, a.source, a.at ? h('div', { title: fmtFull(a.at) }, ago(a.at)) : null)))
-      : h('div', { class: 'all-clear' }, h('i', { class: 'dot healthy' }), 'Nothing needs attention. Every source is answering and every project is healthy.');
-    return h('article', { class: 'card panel', id: 'attention' },
-      h('div', { class: 'panel-head' }, h('div', { class: 'panel-title' }, iconFor('♧'), 'Needs attention'),
-        items.length > 12 ? h('span', { class: 'muted' }, `${items.length - 12} more`) : null),
-      body);
-  }
-
-  // deploysPanel is the range's newest deploys.
-  function deploysPanel(host) {
-    const list = host.deploys.slice().reverse().slice(0, 8);
-    return h('article', { class: 'card panel' },
-      h('div', { class: 'panel-head' }, h('div', { class: 'panel-title' }, iconFor('⇪'), 'Deploys'),
-        h('a', { href: hashFor('activity', {}) }, 'Activity')),
-      list.length ? list.map((d) => h('div', { class: 'list-row' },
-        h('div', { class: 'list-main' },
-          h('a', { href: `#/projects/${encodeURIComponent(d.project)}` }, d.project), ' ',
-          h('span', { class: 'mono' }, d.to || 'unknown version'),
-          h('small', null, d.from ? `from ${d.from} · ` : '', d.step ? `failed at ${d.step} · ` : '', `took ${fmtSeconds(d.seconds)}`)),
-        h('div', { class: 'attn-meta' }, outcomeBadge(d.outcome),
-          h('div', { title: fmtFull(d.started) }, fmtTime(d.started)))))
-        : h('div', { class: 'empty' }, `No deploys in the ${rangeLabel(host.range).toLowerCase()}.`),
-      h('p', { class: 'note' }, host.deploy_source === 'Lighthouse'
-        ? 'Lighthouse\'s deploy records.'
-        : 'Container swaps Sonar saw: Lighthouse can\'t be read, so deploys that failed before a swap aren\'t here. ',
-      host.deploy_source === 'Lighthouse' ? null : h('a', { href: hashFor('logs', { project: 'lighthouse', q: 'deploy', range: '7d' }) }, 'Lighthouse\'s deploy log')));
+        if (!el) return;
+        e.preventDefault();
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } }, 'What needs attention'));
   }
 
   // outcomeBadge is a deploy's outcome as a state.
@@ -1209,32 +1336,32 @@
     stopped: ['unknown', 'Stopped'], not_deployed: ['unknown', 'Not deployed yet'] };
   // lhBadge is Lighthouse's state for a project.
   const lhBadge = (st) => badge(...(LH_STATE[st] || ['unknown', st]));
+  // monitoringBadge says whether Sonar checks a project from outside or only knows its containers run.
+  const monitoringBadge = (m) => (m === 'outside check' ? h('span', { class: 'badge blue', title: 'Sonar checks its public address' }, 'Public check')
+    : h('span', { class: 'badge gray', title: 'Sonar only knows its containers are running' }, 'Containers only'));
 
-  // projectsTable is the projects table, filtered by state and sorted.
-  function projectsTable(projects, { title, grouped, filter, id = 'projects' } = {}) {
+  // projectsTable is the projects table, grouped into applications and infrastructure, filtered and sorted.
+  function projectsTable(projects, { title, grouped, filter, id = 'projects', foot } = {}) {
     const cols = [
-      { key: 'name', label: 'Project', sort: (p) => p.name,
-        cell: (p) => h('td', { class: 'name-cell' }, p.name, h('div', { class: 'cov' }, p.monitoring)) },
-      { key: 'state', label: 'Status', first: 'asc', sort: (p) => STATE_RANK[p.state] ?? 2, cell: (p) => h('td', null, projectBadge(p)) },
-      { key: 'since', label: 'For', num: true, title: 'How long it has been in this state, as Sonar reports it',
-        sort: (p) => (p.state_since ? Date.now() - Date.parse(p.state_since) : null),
-        cell: (p) => h('td', { class: 'num', title: p.state_since ? `Since ${fmtFull(p.state_since)}${p.state_since_exact ? '' : ' at least: Sonar\'s history starts there'}` : 'Sonar doesn\'t say' },
-          p.state_since ? `${p.state_since_exact ? '' : '> '}${fmtFor(p.state_since)}` : '—') },
-      { key: 'version', label: 'Version', sort: (p) => p.version || (p.lighthouse && p.lighthouse.version) || null, cell: (p) => h('td', { class: 'mono' }, versionText(p, '—')) },
-      { key: 'deploy', label: 'Deployed', num: true, title: 'Lighthouse\'s last successful deploy, or its state when it isn\'t deploying normally',
-        sort: (p) => (p.lighthouse && p.lighthouse.deployed_at ? Date.parse(p.lighthouse.deployed_at) : null),
-        cell: (p) => h('td', { class: 'num' }, !p.lighthouse ? h('span', { class: 'muted' }, '—')
+      { key: 'name', label: 'Project', sort: (p) => p.name, cell: (p) => h('td', { class: 'name-cell' }, p.name) },
+      { key: 'state', label: 'Health', first: 'asc', sort: (p) => STATE_RANK[p.state] ?? 2, cell: (p) => h('td', null, projectBadge(p),
+        h('div', { class: 'cov', title: p.state_since ? `Since ${fmtFull(p.state_since)}${p.state_since_exact ? '' : ' at least: Sonar\'s history starts there'}` : 'Sonar doesn\'t say' },
+          p.state_since ? `for ${p.state_since_exact ? '' : 'over '}${fmtFor(p.state_since)}` : '')) },
+      { key: 'version', label: 'Deployed', sort: (p) => (p.lighthouse && p.lighthouse.deployed_at ? Date.parse(p.lighthouse.deployed_at) : null),
+        title: 'The running version, and Lighthouse\'s last successful deploy or its state when it isn\'t deploying normally',
+        cell: (p) => h('td', null, h('span', { class: 'mono' }, versionText(p, '—')), h('div', { class: 'cov' }, !p.lighthouse ? 'not deployed by Lighthouse'
           : p.lighthouse.state === 'ok' ? h('span', { title: p.lighthouse.deployed_at ? fmtFull(p.lighthouse.deployed_at) : '' }, p.lighthouse.deployed_at ? ago(p.lighthouse.deployed_at) : '—')
-            : lhBadge(p.lighthouse.state)) },
+            : lhBadge(p.lighthouse.state))) },
+      { key: 'monitoring', label: 'Monitoring', sort: (p) => p.monitoring, cell: (p) => h('td', null, monitoringBadge(p.monitoring)) },
       { key: 'response', label: 'Response', num: true, first: 'desc', sort: (p) => p.response_ms ?? null,
-        cell: (p) => h('td', { class: 'num' }, isNum(p.response_ms) ? `${p.response_ms} ms` : '—') },
+        cell: (p) => h('td', { class: 'num' }, isNum(p.response_ms) ? `${p.response_ms} ms` : h('span', { class: 'muted', title: p.monitoring === 'outside check' ? 'No successful check in the last hour' : 'No outside check' }, '—')) },
       { key: 'uptime', label: 'Uptime 30 d', num: true, first: 'asc', sort: (p) => (p.uptime_30d ? p.uptime_30d.pct : null),
         cell: (p) => h('td', { class: 'num' }, fmtUptime(p.uptime_30d), h('div', { class: 'cov' }, `${Math.round(p.uptime_30d.coverage_pct)}% observed`)) },
-      { key: 'errors', label: `Errors ${shortRange(state.range)}`, num: true, title: `Error lines in the ${rangeLabel(state.range).toLowerCase()}, from Blackbox`,
+      { key: 'errors', label: `Errors / warnings, ${shortRange(state.range)}`, num: true, title: `Error and warning lines in the ${rangeLabel(state.range).toLowerCase()}, from Blackbox`,
         sort: (p) => (p.errors ? p.errors.error : null),
-        cell: (p) => h('td', { class: `num ${p.errors && p.errors.error ? 'red' : ''}`, title: p.errors ? `${fmtCount(p.errors.warn)} warnings` : 'Blackbox can\'t be read' },
-          p.errors ? fmtCount(p.errors.error) : '—') },
-      { key: 'days', label: 'Last 30 days', cell: (p) => h('td', null, dayStrip(p.days.slice(-30))) },
+        cell: (p) => h('td', { class: 'num', title: p.errors ? '' : 'Blackbox can\'t be read' }, p.errors
+          ? [h('span', { class: p.errors.error ? 'red' : '' }, fmtCount(p.errors.error)), h('span', { class: 'muted' }, ` / ${fmtCount(p.errors.warn)}`)] : '—') },
+      { key: 'days', label: '30-day history', cell: (p) => h('td', null, dayStrip(p.days.slice(-30))) },
     ];
     const wrap = h('div', { class: 'scroll-x' });
     const draw = () => {
@@ -1246,7 +1373,7 @@
       } else if (grouped) {
         const apps = sortRows(id, rows.filter((p) => !p.infrastructure), cols), infra = sortRows(id, rows.filter((p) => p.infrastructure), cols);
         body = [
-          apps.length ? h('tr', { class: 'group' }, h('td', { colspan: cols.length }, `Apps · ${apps.length}`)) : null, apps.map(tr),
+          apps.length ? h('tr', { class: 'group' }, h('td', { colspan: cols.length }, `Applications · ${apps.length}`)) : null, apps.map(tr),
           infra.length ? h('tr', { class: 'group' }, h('td', { colspan: cols.length }, `Infrastructure · ${infra.length}`)) : null, infra.map(tr),
         ];
       } else {
@@ -1255,37 +1382,59 @@
       put(wrap, h('table', { class: 'table projects' }, h('thead', null, sortHeader(id, cols, draw)), h('tbody', null, body)));
     };
     draw();
-    return h('article', { class: 'card panel' },
-      title ? h('div', { class: 'panel-head' }, h('div', { class: 'panel-title' }, iconFor('◇'), title)) : null, wrap);
+    if (!title) return wrap;
+    return h('article', { class: 'card panel grid' }, panelHead('◇', title), wrap, foot || null);
   }
 
   // ---------- Projects ----------
 
   // renderProjects is the Projects page.
-  async function renderProjects({ page }) {
-    const o = await loadOverview();
+  async function renderProjects({ page, signal }) {
+    const o = await loadOverview({ signal });
+    const t = o.totals;
+    const apps = o.projects.filter((p) => !p.infrastructure).length;
+    const checked = o.projects.filter((p) => p.monitoring === 'outside check').length;
+    const withErrors = o.projects.filter((p) => p.errors && p.errors.error > 0);
+    const errorLines = withErrors.reduce((n, p) => n + p.errors.error, 0);
+    const blackbox = o.projects.some((p) => p.errors);
     const tableHost = h('div');
-    const chipsHost = h('div', { class: 'chip-filter', role: 'group', 'aria-label': 'Show projects by state' });
+    const count = h('span', { class: 'sub' });
     const draw = () => {
       const q = state.projectFilter.trim().toLowerCase();
-      put(tableHost, projectsTable(o.projects, {
-        grouped: true,
-        filter: (p) => p.name.toLowerCase().includes(q) && (state.projectStatus === 'all' || p.state === state.projectStatus),
-      }));
-      const t = o.totals;
-      put(chipsHost, ...[['all', 'All', t.total], ['down', 'Down', t.down], ['degraded', 'Degraded', t.degraded],
-        ['updating', 'Updating', t.updating], ['unknown', 'Unknown', t.unknown], ['healthy', 'Healthy', t.healthy]]
-        .filter(([k, , n]) => k === 'all' || n || state.projectStatus === k)
-        .map(([k, label, n]) => h('button', { type: 'button', class: `fchip${state.projectStatus === k ? ' on' : ''}`, 'aria-pressed': String(state.projectStatus === k),
-          onclick: () => { state.projectStatus = k; draw(); } }, k === 'all' ? null : h('i', { class: `dot ${k}` }), label, h('span', { class: 'fchip-n' }, String(n)))));
+      const filter = (p) => p.name.toLowerCase().includes(q) && (state.projectStatus === 'all' || p.state === state.projectStatus)
+        && (state.projectType === 'all' || (state.projectType === 'infra') === !!p.infrastructure);
+      const n = o.projects.filter(filter).length;
+      count.textContent = n === o.projects.length ? plural(n, 'project', 'projects') : `${n} of ${o.projects.length}`;
+      put(tableHost, projectsTable(o.projects, { grouped: true, filter }));
     };
     draw();
-    const search = h('label', { class: 'search-box' }, icon('search', 15),
-      h('input', { type: 'search', placeholder: 'Filter projects by name', 'aria-label': 'Filter projects', value: state.projectFilter,
+    const others = ['degraded', 'down', 'unknown', 'updating'].filter((k) => t[k]).map((k) => `${t[k]} ${LABEL[k].toLowerCase()}`);
+    const search = h('label', { class: 'search-box' }, icon('search', 14),
+      h('input', { type: 'search', placeholder: 'Find a project…', 'aria-label': 'Find a project', value: state.projectFilter,
         oninput: (e) => { state.projectFilter = e.target.value; draw(); } }));
-    return [heading(page, sourcesPill(o.sources)), h('div', { class: 'filters' }, search, chipsHost), tableHost,
-      h('p', { class: 'note' }, '“Outside check” means Sonar checks the project\'s public address; “containers only” means it only knows the containers are running. ',
-        'Uptime leaves out time nobody observed; the share observed is shown under it. Select a heading to sort by it.')];
+    const typeSel = h('select', { class: 'select', 'aria-label': 'Type', onchange: (e) => { state.projectType = e.target.value; draw(); } },
+      [['all', 'All types'], ['apps', 'Applications'], ['infra', 'Infrastructure']].map(([v, l]) => h('option', { value: v, selected: v === state.projectType }, l)));
+    const statusSel = h('select', { class: 'select', 'aria-label': 'Health', onchange: (e) => { state.projectStatus = e.target.value; draw(); } },
+      [['all', 'All health', t.total], ['down', 'Down', t.down], ['degraded', 'Degraded', t.degraded], ['updating', 'Updating', t.updating], ['unknown', 'Unknown', t.unknown], ['healthy', 'Healthy', t.healthy]]
+        .filter(([k, , n]) => k === 'all' || n || state.projectStatus === k)
+        .map(([v, l, n]) => h('option', { value: v, selected: v === state.projectStatus }, `${l} (${n})`)));
+    return [
+      heading(page),
+      problemBanner(o.attention),
+      h('div', { class: 'grid g4' },
+        tile('Projects', 'box', fmtCount(t.total), `${plural(apps, 'application', 'applications')} · ${t.total - apps} infrastructure`),
+        tile('Healthy', 'check', t.total ? h('span', null, fmtCount(t.healthy), h('span', { class: 'muted' }, ` / ${t.total}`)) : '—',
+          t.total ? (others.length ? others.join(' · ') : 'Every project healthy') : 'Sonar can\'t be read', t.total ? progress(t) : null),
+        tile('Publicly checked', 'globe', fmtCount(checked), `${o.projects.length - checked} known by their containers only`),
+        tile(`Projects with errors, ${shortRange(state.range)}`, 'errors', blackbox ? h('span', { class: withErrors.length ? 'red' : '' }, fmtCount(withErrors.length)) : '—',
+          blackbox ? `${plural(errorLines, 'error line', 'error lines')} in all` : 'Blackbox can\'t be read', null, hashFor('logs', { level: 'error', range: state.range }))),
+      h('article', { class: 'card panel grid' },
+        panelHead('◇', h('span', null, 'All projects ', count)),
+        h('div', { class: 'toolbar' }, search, typeSel, statusSel),
+        tableHost,
+        h('div', { class: 'panel-foot' }, 'Public check means Sonar checks the project\'s public address; containers only means it only knows the containers are running. ',
+          'Uptime leaves out time nobody observed; the share observed is under it. Select a heading to sort, or a project for its detail.')),
+    ];
   }
 
   // setProjectParam puts the open project in the address without re-rendering the page.
@@ -1299,12 +1448,22 @@
     history.replaceState(null, '', `${base}${qs ? `?${qs}` : ''}`);
   }
 
-  // openProject opens a project's panel with what's wrong and its detail.
+  // ---------- Project panel ----------
+  const DRAWER_TABS = [['overview', 'Overview'], ['resources', 'Resources'], ['deploys', 'Deployments'], ['logs', 'Logs'], ['traffic', 'Traffic']];
+
+  // openProject opens a project's panel at its last tab: what's wrong, resources, deploys, logs and traffic.
   async function openProject(name, { fromRoute = false } = {}) {
     if (!fromRoute) setProjectParam(name);
     const back = $('#drawerBackdrop');
-    if (back.hidden) state.drawerOpener = document.activeElement;
+    if (back.hidden) {
+      state.drawerOpener = document.activeElement;
+      if (state.drawerName !== name) state.drawerTab = 'overview';
+    }
+    state.drawerName = name;
     $('#drawerName').textContent = name;
+    $('#drawerType').textContent = 'Project';
+    put($('#drawerMeta'));
+    put($('#drawerTabs'));
     const content = $('#drawerContent');
     put(content, h('div', { class: 'loading' }, 'Loading…'));
     back.hidden = false;
@@ -1321,81 +1480,150 @@
       put(content, h('div', { class: 'empty' }, `Sonar doesn't report a project called “${name}”.`));
       return;
     }
-    const errorsHost = h('div', null, h('div', { class: 'loading' }, 'Loading errors…'));
-    const usageHost = h('div', null, h('div', { class: 'loading' }, 'Loading…'));
-    const releasesHost = h('div', { class: 'section' });
-    const visitsHost = h('div', null, h('div', { class: 'loading' }, 'Loading…'));
+    $('#drawerType').textContent = p.infrastructure ? 'Infrastructure' : 'Application';
+    put($('#drawerMeta'), h('span', { class: 'mono', title: p.version ? 'The running version, from Sonar' : 'Sonar doesn\'t know the running version' }, versionText(p)),
+      projectBadge(p), monitoringBadge(p.monitoring));
+    const show = (id) => {
+      state.drawerTab = id;
+      for (const b of $('#drawerTabs').querySelectorAll('button')) {
+        const on = b.dataset.tab === id;
+        b.setAttribute('aria-selected', String(on));
+        b.tabIndex = on ? 0 : -1;
+      }
+      put(content, drawerTab(id, p, o));
+    };
+    put($('#drawerTabs'), ...DRAWER_TABS.map(([id, label]) => h('button', { type: 'button', role: 'tab', id: `dtab-${id}`, 'data-tab': id, 'aria-controls': 'drawerContent',
+      onclick: () => show(id),
+      onkeydown: (e) => {
+        if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+        const i = DRAWER_TABS.findIndex(([x]) => x === id);
+        const next = DRAWER_TABS[(i + (e.key === 'ArrowRight' ? 1 : DRAWER_TABS.length - 1)) % DRAWER_TABS.length][0];
+        show(next);
+        $(`#dtab-${next}`).focus();
+      } }, label)));
+    content.setAttribute('role', 'tabpanel');
+    show(state.drawerTab);
+  }
+
+  // drawerTab is one tab of the project panel; its slower parts load when it opens.
+  function drawerTab(id, p, o) {
+    const name = p.name;
+    const range = rangeLabel(state.range).toLowerCase();
+    const cores = coreCount(o);
+    if (id === 'resources') {
+      const usageHost = h('div', null, h('div', { class: 'loading' }, 'Loading…'));
+      loadUsage(name, usageHost, cores);
+      return [section('Containers', containerList(o.containers, name, cores)), section(`CPU and memory, ${range}`, usageHost), storageSection(p)];
+    }
+    if (id === 'deploys') {
+      const releasesHost = h('div');
+      const activityHost = h('div', null, h('div', { class: 'loading' }, 'Loading…'));
+      loadReleases(name, releasesHost);
+      loadProjectActivity(name, activityHost, (e) => e.kind === 'deploy' || e.kind === 'deploy_failed', 'No deploys in the last 7 days.');
+      return [
+        section('Lighthouse', h('div', { class: 'card' },
+          p.lighthouse
+            ? [kv('State', lhBadge(p.lighthouse.state)),
+              kv('Deployed', p.lighthouse.version ? `${p.lighthouse.version}${p.lighthouse.deployed_at ? `, ${fmtFull(p.lighthouse.deployed_at)}` : ''}` : '—'),
+              kv('Follows', p.lighthouse.mode === 'releases' ? 'Version tags' : 'Its branch'),
+              p.lighthouse.last_error ? kv('Last problem', `${p.lighthouse.last_error}${p.lighthouse.last_error_at ? ` (${ago(p.lighthouse.last_error_at)})` : ''}`) : null]
+            : kv('Lighthouse', h('span', { class: 'muted' }, 'Doesn\'t deploy it, or can\'t be read')),
+          p.last_deploy
+            ? [kv('Last deploy, 24 hours', outcomeBadge(p.last_deploy.outcome)),
+              kv('Version', `${p.last_deploy.from ? `${p.last_deploy.from} → ` : ''}${p.last_deploy.to || 'unknown'}${p.last_deploy.step ? `, failed at ${p.last_deploy.step}` : ''}`),
+              kv('When', `${fmtFull(p.last_deploy.started)} (took ${fmtSeconds(p.last_deploy.seconds)}, from ${p.last_deploy.source})`)]
+            : kv('Last deploy, 24 hours', 'None'))),
+        section('Deploys, 7 days', activityHost),
+        releasesHost,
+      ];
+    }
+    if (id === 'logs') {
+      const errorsHost = h('div', null, h('div', { class: 'loading' }, 'Loading…'));
+      loadProjectErrors(name, errorsHost);
+      return [
+        h('div', { class: 'grid g2' },
+          tile(`Error lines, ${shortRange(state.range)}`, 'errors', p.errors ? h('span', { class: p.errors.error ? 'red' : '' }, fmtCount(p.errors.error)) : '—', p.errors ? 'From Blackbox' : 'Blackbox can\'t be read'),
+          tile(`Warnings, ${shortRange(state.range)}`, 'alert', p.errors ? fmtCount(p.errors.warn) : '—', p.errors ? 'From Blackbox' : '')),
+        section('Newest error lines, 24 hours', errorsHost),
+        h('div', { class: 'quick-links' },
+          h('a', { class: 'btn', href: hashFor('logs', { project: name, range: '24h' }) }, icon('logs', 15), 'All its logs'),
+          h('a', { class: 'btn', href: hashFor('logs', { project: name, level: 'error', range: '24h' }) }, icon('errors', 15), 'Its errors')),
+      ];
+    }
+    if (id === 'traffic') {
+      const visitsHost = h('div', null, h('div', { class: 'loading' }, 'Loading…'));
+      loadVisits(name, visitsHost, o.traffic);
+      return [
+        p.traffic && p.traffic.length && o.traffic ? section(`Every request, ${rangeLabel(o.traffic.range).toLowerCase()}`, h('div', { class: 'card' }, p.traffic.map((t) => h('div', { class: 'list-row' },
+          h('div', { class: 'list-main' }, h('strong', { class: 'mono' }, t.host),
+            h('small', null, t.edge ? `≈ ${fmtCount(t.edge.requests)} at the edge, estimated · ${fmtCount(t.edge.status_classes['5xx'])} edge server errors · ≈ ${fmtBytes(t.edge.bytes)} sent${t.edge.historical_requests ? ` · ${fmtCount(t.edge.historical_requests)} imported` : ''}` : 'No edge figures for this range'),
+            h('small', null, t.origin ? `${fmtCount(t.origin.requests)} logged at the origin · ${fmtCount(t.origin.status_classes['5xx'])} origin server errors` : 'Not logged at the origin: unknown, not zero')),
+          t.origin ? h('span', { class: 'badge green' }, 'Measured') : h('span', { class: 'badge gray' }, 'Not logged')))),
+        h('p', { class: 'note' }, 'From Tide. The edge is Cloudflare\'s estimate, cached answers included; the origin is what the services logged. They count different things and are never added.'))
+          : section('Every request', h('div', { class: 'card muted' }, o.traffic ? 'Tide attributes none of its hosts to it.' : 'Tide can\'t be read or isn\'t connected.')),
+        section(`Visitors, ${range}`, visitsHost),
+      ];
+    }
+    // Overview: the figures that matter, what's wrong, availability and the latest events.
+    const activityHost = h('div', null, h('div', { class: 'loading' }, 'Loading…'));
+    loadProjectActivity(name, activityHost, () => true, 'Nothing happened in the last 7 days, as far as the connected sources know.');
+    const mine = (o.containers || []).filter((c) => c.project === name);
+    const measured = mine.filter((c) => isNum(c.usage.memory_bytes));
+    const mem = measured.reduce((n, c) => n + c.usage.memory_bytes, 0);
+    const limit = mine.every((c) => c.memory_limit) ? mine.reduce((n, c) => n + c.memory_limit, 0) : 0;
     const days = p.days.filter((d) => d.state !== 'no_data');
     const downDays = p.days.filter((d) => d.down_minutes > 0).length;
-    const range = rangeLabel(state.range).toLowerCase();
-    // put leaves out sections that have nothing to show.
-    put(content, [
-      h('div', { class: 'card summary' },
-        h('div', { class: 'list-row' },
-          h('div', null, projectBadge(p),
-            p.state_since ? h('span', { class: 'muted', title: `Since ${fmtFull(p.state_since)}` }, ` for ${p.state_since_exact ? '' : 'over '}${fmtFor(p.state_since)}`) : null,
-            h('small', null, p.infrastructure ? 'Infrastructure' : 'App', ' · monitored by ', p.monitoring)),
-          h('span', { class: 'pill mono', title: p.version ? 'The running version, from Sonar' : 'Sonar doesn\'t know the running version' }, versionText(p))),
-        h('div', { class: 'quick-links' },
-          h('a', { class: 'btn', href: hashFor('logs', { project: name, range: '24h' }) }, icon('logs', 15), 'Logs'),
-          h('a', { class: 'btn', href: hashFor('logs', { project: name, level: 'error', range: '24h' }) }, icon('errors', 15), 'Errors'),
-          h('a', { class: 'btn', href: hashFor('activity', { project: name }) }, icon('pulse', 15), 'Activity'))),
+    return [
+      h('div', { class: 'grid g2' },
+        tile('Uptime, 30 days', 'pulse', fmtUptime(p.uptime_30d), `${Math.round(p.uptime_30d.coverage_pct)}% of the time observed`),
+        tile('Response', 'gauge', isNum(p.response_ms) ? `${p.response_ms} ms` : '—', isNum(p.response_ms) ? 'Outside check, last hour'
+          : p.monitoring === 'outside check' ? 'No successful check in the last hour' : 'No outside check'),
+        tile('Memory now', 'memory', measured.length ? fmtBytes(mem) : '—', !o.containers ? 'Sonar can\'t be read' : !mine.length ? 'No containers'
+          : !measured.length ? 'Not running, so not measured' : limit ? `of ${fmtBytes(limit)} limit` : 'No limit on every container'),
+        tile(`Errors, ${shortRange(state.range)}`, 'errors', p.errors ? h('span', { class: p.errors.error ? 'red' : '' }, fmtCount(p.errors.error)) : '—',
+          p.errors ? plural(p.errors.warn, 'warning', 'warnings') : 'Blackbox can\'t be read')),
       problemsSection(p, o.containers),
-      section('Containers', containerList(o.containers, name, coreCount(o))),
-      section(`Resources, ${range}`, usageHost),
       section('Availability',
         h('div', { class: 'card' },
           kv('Uptime, 30 days', `${fmtUptime(p.uptime_30d)} (${Math.round(p.uptime_30d.coverage_pct)}% observed)`),
           kv('Uptime, 90 days', `${fmtUptime(p.uptime_90d)} (${Math.round(p.uptime_90d.coverage_pct)}% observed)`),
-          kv('Response time', isNum(p.response_ms) ? `${p.response_ms} ms, last hour`
-            : p.monitoring === 'outside check' ? 'No successful check in the last hour' : 'No outside check'),
-          kv('Days with downtime', `${downDays} of the ${days.length} observed`)),
-        h('div', { class: 'section' }, dayStrip(p.days, true),
-          p.days.length ? h('div', { class: 'strip-axis' }, h('span', null, p.days[0].date), h('span', null, 'Today (UTC)')) : null,
-          h('div', { class: 'note' }, 'Hover a day for its minutes down and degraded.'))),
-      section('Deploys', h('div', { class: 'card' },
-        p.lighthouse
-          ? [kv('Lighthouse', lhBadge(p.lighthouse.state)),
-            kv('Deployed', p.lighthouse.version ? `${p.lighthouse.version}${p.lighthouse.deployed_at ? `, ${fmtFull(p.lighthouse.deployed_at)}` : ''}` : '—'),
-            kv('Follows', p.lighthouse.mode === 'releases' ? 'Version tags' : 'Its branch'),
-            p.lighthouse.last_error ? kv('Last problem', `${p.lighthouse.last_error}${p.lighthouse.last_error_at ? ` (${ago(p.lighthouse.last_error_at)})` : ''}`) : null]
-          : kv('Lighthouse', h('span', { class: 'muted' }, 'Not reported')),
-        p.last_deploy
-          ? [kv('Last deploy, 24 hours', outcomeBadge(p.last_deploy.outcome)),
-            kv('Version', `${p.last_deploy.from ? `${p.last_deploy.from} → ` : ''}${p.last_deploy.to || 'unknown'}${p.last_deploy.step ? `, failed at ${p.last_deploy.step}` : ''}`),
-            kv('When', `${fmtFull(p.last_deploy.started)} (took ${fmtSeconds(p.last_deploy.seconds)}, from ${p.last_deploy.source})`)]
-          : kv('Last deploy, 24 hours', 'None')),
-        releasesHost),
+          kv('Days with downtime', `${downDays} of the ${days.length} observed`),
+          h('div', { class: 'section' }, dayStrip(p.days, true),
+            p.days.length ? h('div', { class: 'strip-axis' }, h('span', null, p.days[0].date), h('span', null, 'Today (UTC)')) : null))),
       p.checks && p.checks.length ? section('Outside checks', h('div', { class: 'card' }, p.checks.map((c) => h('div', { class: 'list-row' },
         h('div', { class: 'list-main' }, h('span', { class: 'mono' }, c.url),
           h('small', null, c.last_at ? `${c.last_status ? `HTTP ${c.last_status}` : 'No answer'}${isNum(c.last_latency_ms) ? `, ${c.last_latency_ms} ms` : ''}, ${ago(c.last_at)}` : 'Not checked yet',
             c.consecutive_failures ? ` · ${plural(c.consecutive_failures, 'failure', 'failures')} in a row` : ''),
           c.last_error ? h('small', { class: 't-down' }, c.last_error) : null),
         badge(c.state === 'operational' ? 'healthy' : c.state))))) : null,
-      storageSection(p),
-      p.traffic && p.traffic.length && o.traffic ? section(`Traffic, ${rangeLabel(o.traffic.range).toLowerCase()}`, h('div', { class: 'card' }, p.traffic.map((t) =>
-        kv(t.host, [t.edge ? `≈ ${fmtCount(t.edge.requests)} requests at the edge${t.edge.historical_requests ? ` (${fmtCount(t.edge.historical_requests)} imported from Sonar's history)` : ''}, `
-          + `${fmtCount(t.edge.status_classes['5xx'])} server errors at the edge, ≈ ${fmtBytes(t.edge.bytes)} sent` : 'No edge figures',
-          t.origin ? ` · ${fmtCount(t.origin.requests)} logged at the origin, ${fmtCount(t.origin.status_classes['5xx'])} with a server error` : ' · not logged at the origin'].join(''))),
-        h('p', { class: 'note' }, 'Every request, from Tide. Edge and origin count different things and are never added.'))) : null,
-      section(`Errors, ${range}`,
-        p.errors ? h('div', { class: 'card' }, kv('Error lines', h('span', { class: p.errors.error ? 'red' : '' }, fmtCount(p.errors.error))), kv('Warnings', fmtCount(p.errors.warn))) : null,
-        h('div', { class: 'eyebrow section-gap' }, 'Newest error lines, 24 hours'),
-        errorsHost),
-      section(`Visitors, ${range}`, visitsHost),
+      section('Latest activity, 7 days', activityHost),
+      h('div', { class: 'quick-links' },
+        h('a', { class: 'btn', href: hashFor('logs', { project: name, range: '24h' }) }, icon('logs', 15), 'Logs'),
+        h('a', { class: 'btn', href: hashFor('logs', { project: name, level: 'error', range: '24h' }) }, icon('errors', 15), 'Errors'),
+        h('a', { class: 'btn', href: hashFor('activity', { project: name }) }, icon('pulse', 15), 'Activity')),
       h('p', { class: 'note' }, 'Read-only. Events close together are leads to investigate, not proof of cause.'),
-    ]);
-    loadVisits(name, visitsHost, o.traffic);
-    loadReleases(name, releasesHost);
-    loadUsage(name, usageHost, coreCount(o));
+    ];
+  }
+
+  // loadProjectActivity puts a project's events from the last 7 days into host.
+  async function loadProjectActivity(name, host, keep, none) {
+    try {
+      const a = await api('/api/v1/activity?range=7d');
+      const list = a.events.filter((e) => e.project === name && keep(e)).slice(0, 6);
+      put(host, list.length ? h('div', { class: 'card timeline-list' }, list.map((e) => eventItem(e, { compact: true }))) : h('div', { class: 'card muted' }, none));
+    } catch (err) {
+      put(host, h('div', { class: 'card muted' }, err.message));
+    }
+  }
+
+  // loadProjectErrors puts a project's newest error lines into host.
+  async function loadProjectErrors(name, host) {
     try {
       const page = await api(`/api/v1/logs?${new URLSearchParams({ project: name, level: 'error', range: '24h', limit: '8' })}`);
-      put(errorsHost, page.records.length
-        ? [h('div', { class: 'logs' }, page.records.map((r) => logRow(r, { compact: true }))),
-          h('div', { class: 'pager' }, h('a', { href: hashFor('logs', { project: name, level: 'error', range: '24h' }) }, 'All errors in Logs'))]
+      put(host, page.records.length ? h('div', { class: 'logs' }, page.records.map((r) => logRow(r, { compact: true })))
         : h('div', { class: 'card muted' }, 'No error lines in the last 24 hours.'));
     } catch (err) {
-      put(errorsHost, h('div', { class: 'card muted' }, err.message));
+      put(host, h('div', { class: 'card muted' }, err.message));
     }
   }
 
@@ -1427,10 +1655,10 @@
     return section('What\'s wrong', h('div', { class: 'card problems' },
       items.length ? items.map(([level, title, detail]) => h('div', { class: 'attn' }, h('i', { class: `dot ${level}` }),
         h('div', { class: 'attn-body' }, h('div', { class: 'attn-title' }, title), detail ? h('div', { class: 'attn-detail' }, detail) : null)))
-        : h('div', { class: 'muted' }, `Sonar reports it ${LABEL[p.state] ? LABEL[p.state].toLowerCase() : p.state}, but no check or container explains it here. The newest error lines below may.`),
+        : h('div', { class: 'muted' }, `Sonar reports it ${LABEL[p.state] ? LABEL[p.state].toLowerCase() : p.state}, but no check or container explains it here. Its newest error lines, under Logs, may.`),
       p.errors && p.errors.error ? h('div', { class: 'attn' }, h('i', { class: 'dot warn' }),
         h('div', { class: 'attn-body' }, h('div', { class: 'attn-title' }, `${plural(p.errors.error, 'error line', 'error lines')} in the ${rangeLabel(state.range).toLowerCase()}`),
-          h('div', { class: 'attn-detail' }, 'From Blackbox; the newest are under Errors.'))) : null));
+          h('div', { class: 'attn-detail' }, 'From Blackbox; the newest are under Logs.'))) : null));
   }
 
   // coreCount is the host's cores, or 0 when Sonar hasn't read them.
@@ -1460,7 +1688,7 @@
     return badge('healthy', 'Running');
   }
 
-  // storageSection is a project's data folder, databases and traffic.
+  // storageSection is a project's data folder, images, containers and databases on disk.
   function storageSection(p) {
     const rows = [];
     if (p.disk) {
@@ -1478,8 +1706,7 @@
     try {
       const u = await api(`/api/v1/projects/${encodeURIComponent(name)}/usage?range=${encodeURIComponent(state.range)}`);
       if (!u.services.length) { put(host, h('div', { class: 'card muted' }, 'Sonar has no measurements for it in this range.')); return; }
-      const palette = ['#30a7ff', '#ae75fc', '#20d58a', '#ffbe45', '#fc526b', '#27d3d3'];
-      const series = (fn) => u.services.map((sv, i) => ({ name: sv.service, color: palette[i % palette.length], points: sv.points.map((p) => ({ t: Date.parse(p.t), v: fn(p) })) }));
+      const series = (fn) => u.services.map((sv, i) => ({ name: sv.service, color: SERIES[i % SERIES.length], points: sv.points.map((p) => ({ t: Date.parse(p.t), v: fn(p) })) }));
       const cpu = series((p) => (p.cpu_cores ? p.cpu_cores.avg / (cores || 1) * 100 : null));
       const mem = series((p) => (p.memory_bytes ? p.memory_bytes.avg : null));
       const peak = (ss) => Math.max(0, ...ss.flatMap((x) => x.points.map((p) => p.v || 0)));
@@ -1493,9 +1720,9 @@
       put(host, h('div', { class: 'card' },
         h('div', { class: 'eyebrow' }, `CPU, share ${coreScale(cores)}`),
         lineChart({ ...opts, series: cpu, yMax: cpuTop, label: `${name} CPU`, axis: cpuAxis, tipFmt: (v) => fmtPct(v, cpuTop < 1 ? 2 : 1) }),
-        h('div', { class: 'eyebrow' }, 'Memory'),
+        h('div', { class: 'eyebrow section-gap' }, 'Memory'),
         lineChart({ ...opts, series: mem, yMax: memTop, label: `${name} memory`, axis: fmtBytes, tipFmt: fmtBytes }),
-        h('div', { class: 'legend' }, cpu.map((x) => h('span', null, h('i', { style: { background: x.color } }), x.name)))));
+        cpu.length > 1 ? h('div', { class: 'legend' }, cpu.map((x) => h('span', null, h('i', { style: { background: x.color } }), x.name))) : null));
     } catch (err) {
       put(host, h('div', { class: 'card muted' }, err.message));
     }
@@ -1521,7 +1748,7 @@
       }
       if (!sites.logged) {
         put(host, h('div', { class: 'card muted' }, `Not logged at the origin: Tide has never read a request line for ${sites.hosts.join(', ')}, `,
-          'so its requests, visitors and sessions at the origin are unknown, not zero. Cloudflare\'s estimate is under Traffic above.'));
+          'so its requests, visitors and sessions at the origin are unknown, not zero. Cloudflare\'s estimate is above.'));
         return;
       }
       id = sites.id;
@@ -1531,20 +1758,24 @@
     if (traffic && traffic.range === state.range) { from = Date.parse(traffic.from); to = Date.parse(traffic.to); }
     const iso = (t) => new Date(t).toISOString().replace('.000Z', 'Z');
     const qs = new URLSearchParams({ from: iso(from), to: iso(to) });
-    const link = `#/analytics/projects/${encodeURIComponent(id)}`;
     try {
       const env = await api(`/api/v1/analytics/projects/${encodeURIComponent(id)}?${qs}`);
       const st = env.data.stats;
+      const ins = env.data.project.instrumentation;
+      // A legacy site logs requests without client information, so Tide can't tell browsers apart: engagement is unknown.
+      const legacy = ins && ins.state === 'legacy';
+      const browsers = (v) => (legacy ? h('span', { class: 'muted', title: 'Its request lines carry no client information' }, 'unknown') : fmtCount(v));
       put(host, h('div', { class: 'card' },
-        kv('Requests at the origin', fmtCount(st.requests)), kv('Automated requests', fmtCount(st.automated_requests)),
-        kv('Page views, browsers', fmtCount(st.page_views)), kv('Visitors, browsers', fmtCount(st.visitors)),
-        kv('Sessions started, browsers', fmtCount(st.sessions_started)), kv('Server errors at the origin', h('span', { class: st.responses_5xx ? 'red' : '' }, fmtCount(st.responses_5xx))),
+        kv('Requests at the origin', fmtCount(st.requests)), kv('Automated requests', browsers(st.automated_requests)),
+        kv('Page views, browsers', browsers(st.page_views)), kv('Visitors, browsers', browsers(st.visitors)),
+        kv('Sessions started, browsers', browsers(st.sessions_started)), kv('Server errors at the origin', h('span', { class: st.responses_5xx ? 'red' : '' }, fmtCount(st.responses_5xx))),
         env.coverage.state !== 'complete_within_observed_scope' ? kv('Coverage', h('span', { class: 't-degraded' }, env.coverage.state.replace(/_/g, ' '))) : null,
-        h('p', { class: 'note' }, 'Audience figures: excluded requests, such as monitor checks, are left out, unlike the traffic per site above.'),
-        h('div', { class: 'quick-links' }, h('a', { class: 'btn', href: link }, icon('chart', 15), 'Analytics'),
+        h('p', { class: 'note' }, legacy ? 'Its request lines carry no client information, so Tide can\'t tell browsers from bots: engagement is unknown, not zero. '
+          : '', 'Audience figures: excluded requests, such as monitor checks, are left out, unlike the requests per host above.'),
+        h('div', { class: 'quick-links' }, h('a', { class: 'btn', href: `#/analytics/projects/${encodeURIComponent(id)}` }, icon('chart', 15), 'Analytics'),
           h('a', { class: 'btn', href: `#/analytics/journeys?project=${encodeURIComponent(id)}` }, icon('pulse', 15), 'Journeys'))));
     } catch (err) {
-      const text = err.status === 404 ? `Not instrumented: Tide doesn't count ${name}. A site is counted once it logs its requests through blackboxlog.`
+      const text = err.status === 404 ? `Not instrumented: Tide doesn't count ${name}. A site is counted once it logs its requests in the standard format.`
         : err.code === 'not_connected' ? 'Tide isn\'t connected, so visitors aren\'t shown.' : err.message;
       put(host, h('div', { class: 'card muted' }, text));
     }
@@ -1555,9 +1786,9 @@
     try {
       const { releases } = await api(`/api/v1/projects/${encodeURIComponent(name)}/releases`);
       if (!releases.length) return;
-      put(host, h('h3', null, 'Releases'), h('div', { class: 'card' }, releases.slice(0, 8).map((r) => h('div', { class: 'list-row' },
+      put(host, section('Releases', h('div', { class: 'card' }, releases.slice(0, 8).map((r) => h('div', { class: 'list-row' },
         h('div', { class: 'list-main' }, h('span', { class: 'mono' }, r.tag), r.note ? h('small', null, r.note) : null),
-        h('div', { class: 'attn-meta' }, r.status, h('div', { title: fmtFull(r.published_at || r.created_at) }, ago(r.published_at || r.created_at)))))));
+        h('div', { class: 'attn-meta' }, r.status, h('div', { title: fmtFull(r.published_at || r.created_at) }, ago(r.published_at || r.created_at))))))));
     } catch {
       // Lighthouse not connected or not answering: the Sources page says which.
     }
@@ -1585,38 +1816,79 @@
   // ---------- Spark ----------
 
   // renderSpark is the Spark page.
-  async function renderSpark({ page }) {
-    const [o, logs] = await Promise.all([loadOverview(), api('/api/v1/log-sources').then((r) => ({ list: r.sources, err: r.source && r.source.state !== 'ok' && !r.sources.length ? r.source.detail : null }), (e) => ({ list: [], err: e.message }))]);
+  async function renderSpark({ page, signal }) {
+    const [o, logs] = await Promise.all([loadOverview({ signal }), api('/api/v1/log-sources', { signal })
+      .then((r) => ({ list: r.sources, err: r.source && r.source.state !== 'ok' && !r.sources.length ? r.source.detail : null }), (e) => ({ list: [], err: e.message }))]);
+    const n = o.host.now, cores = coreCount(o), pts = o.host.points, db = o.databases;
+    const line = `Line: ${rangeLabel(o.host.range).toLowerCase()}`;
     const infraProjects = o.projects.filter((p) => p.infrastructure);
+    const unreported = o.infrastructure.filter((i) => !i.reported);
     return [
-      heading(page, sourcesPill(o.sources)),
-      h('div', { class: 'grid grid-3' }, sparkHealthCard(o.spark), serverCard(o.host, o.containers), infraCard(o.infrastructure)),
-      h('article', { class: 'card panel grid' },
-        panelHead('〽', 'Host resources', h('span', { class: 'muted' }, `${rangeLabel(o.host.range)} · average, with the range of its one-minute averages shaded`)),
-        hostChart(o.host, { height: 260, band: true })),
-      h('div', { class: 'grid grid-3' }, diskCard(o.host, o.disk, o.logs), networkCard(o.host), databasesCard(o.databases)),
-      h('div', { class: 'grid grid-1-1' }, diskByProjectCard(o.disk), logsCard(o.logs)),
-      trafficCard(o.traffic, o.sources),
+      heading(page),
+      sparkBanner(o.spark, n),
+      h('div', { class: 'grid g5' },
+        tile('CPU', 'cpu', n ? fmtPct(n.cpu_pct) : '—', n && cores && isNum(n.cpu_pct) ? `${(n.cpu_pct / 100 * cores).toFixed(1)} of ${cores} cores busy` : '',
+          sparkArea(pts.map((p) => (p.cpu_pct ? p.cpu_pct.avg : null)), COLORS.cpu, line)),
+        tile('Memory', 'memory', n && n.memory_total ? fmtPct(n.memory_used_pct) : '—', n && n.memory_total ? `${fmtBytes(n.memory_used)} of ${fmtBytes(n.memory_total)}` : '',
+          sparkArea(pts.map((p) => (p.mem_used_pct ? p.mem_used_pct.avg : null)), COLORS.cpu, line)),
+        tile('Disk used', 'disk', n && n.disk ? fmtPct(n.disk.used_pct) : '—', n && n.disk ? `${fmtBytes(n.disk.available)} free of ${fmtBytes(n.disk.total)}` : ''),
+        tile('Load average', 'gauge', n ? h('span', { class: cores && n.load1 > cores ? 'yellow' : '' }, n.load1.toFixed(2)) : '—',
+          n ? `1 min · 5 min ${n.load5.toFixed(2)} · 15 min ${n.load15.toFixed(2)}` : ''),
+        tile('Database connections', 'disk', db ? h('span', null, fmtCount(db.connections), h('span', { class: 'muted' }, ` / ${db.max_connections}`)) : '—',
+          db ? `${plural(db.databases.length, 'database', 'databases')} on sparkdb` : 'Sonar hasn\'t read sparkdb')),
+      h('div', { class: 'grid split' },
+        h('article', { class: 'card panel' },
+          panelHead('〽', h('span', null, 'CPU, memory and disk ', h('span', { class: 'sub' }, `${rangeLabel(o.host.range)} · the shading is the range of one-minute averages`))),
+          hostChart(o.host, { height: 250, band: true })),
+        serverCard(o.host, o.containers, o.spark)),
+      h('div', { class: 'grid split' }, networkCard(o.host), diskCard(o.host, o.disk, o.logs)),
+      h('div', { class: 'grid split-reverse' }, databasesCard(db), diskByProjectCard(o.disk)),
+      projectsTable(infraProjects, { title: 'Infrastructure services', id: 'infra',
+        foot: unreported.length ? h('div', { class: 'panel-foot' }, `Not reported by Sonar yet: ${unreported.map((i) => i.name).join(', ')}. As Sonar reports them; Vista runs no checks of its own.`)
+          : h('div', { class: 'panel-foot' }, 'As Sonar reports them. Vista runs no checks of its own.') }),
+      h('div', { class: 'grid split-reverse' }, trafficSummaryCard(o.traffic, o.sources), logsCard(o.logs)),
       logVolumeCard(logs.list, logs.err),
-      projectsTable(infraProjects, { title: 'Infrastructure projects', id: 'infra' }),
     ];
   }
 
-  // infraCard is each infrastructure project's state.
-  function infraCard(infra) {
-    return h('article', { class: 'card panel' },
-      h('div', { class: 'panel-head' }, h('div', { class: 'panel-title' }, iconFor('◉'), 'Infrastructure')),
-      infra.map((i) => h('div', { class: 'list-row' },
-        h('div', { class: 'list-main' }, h('strong', null, i.name),
-          h('small', null, i.reported ? (i.version ? `Version ${i.version}` : 'Version unknown') : 'Sonar doesn\'t report it yet')),
-        i.reported ? badge(i.state) : badge('not_connected', 'Not reported'))),
-      h('p', { class: 'note' }, 'As Sonar reports them. Vista runs no checks of its own.'));
+  // sparkBanner is the server's state from Sonar's conditions.
+  function sparkBanner(spark, n) {
+    const up = n ? `Up ${fmtDuration(n.uptime_seconds)}` : '';
+    if (spark.state === 'healthy') {
+      return banner('', 'check', 'Host healthy', [up, spark.conditions.length ? '' : 'Sonar reports no conditions on the server'].filter(Boolean).join(' · '));
+    }
+    const kind = spark.state === 'down' ? 'down' : spark.state === 'degraded' ? 'warn' : 'neutral';
+    const said = spark.conditions.map((c) => `${c.message} (since ${ago(c.since)})`);
+    return banner(kind, kind === 'neutral' ? 'info' : 'alert', `Host ${(LABEL[spark.state] || spark.state).toLowerCase()}`,
+      [...said, ...spark.reasons].join(' · ') || up);
+  }
+
+  // trafficSummaryCard is every site's requests in brief: the edge's estimate and the origin's count side by side, never added.
+  function trafficSummaryCard(t, sources) {
+    const preset = { '1h': '24h', '24h': '24h', '7d': '7d', '30d': '30d' }[state.range];
+    const head = panelHead('◎', 'HTTP traffic, every request', h('a', { href: `#/analytics/traffic?view=operational&p=${preset}` }, 'Traffic per host'));
+    if (!t) {
+      const tide = (sources || []).find((x) => x.id === 'tide');
+      return h('article', { class: 'card panel' }, head, h('div', { class: 'empty' }, tide && tide.state === 'not_connected'
+        ? 'Tide isn\'t connected, so traffic isn\'t shown.' : `Tide can't be read${tide && tide.detail ? `: ${tide.detail}` : '.'}`));
+    }
+    const edge = t.hosts.filter((x) => x.edge), logged = t.hosts.filter((x) => x.origin);
+    const sum = (list, f) => list.reduce((n, x) => n + f(x), 0);
+    return h('article', { class: 'card panel' }, head,
+      h('div', { class: 'summary-grid' },
+        h('div', { class: 'summary-item' }, h('small', null, 'At the edge, estimated'), h('b', null, edge.length ? `≈ ${fmtCount(sum(edge, (x) => x.edge.requests))}` : '—'),
+          h('small', null, `${plural(edge.length, 'host', 'hosts')} with figures`)),
+        h('div', { class: 'summary-item' }, h('small', null, 'At the origin, logged'), h('b', null, logged.length ? fmtCount(sum(logged, (x) => x.origin.requests)) : '—'),
+          h('small', null, `${logged.length} of ${plural(t.hosts.length, 'host', 'hosts')} logged`)),
+        h('div', { class: 'summary-item' }, h('small', null, 'Edge server errors'), h('b', null, edge.length ? fmtCount(sum(edge, (x) => x.edge.status_classes['5xx'])) : '—'),
+          h('small', null, 'Estimated'))),
+      h('p', { class: 'note' }, `${rangeLabel(t.range)}, monitors and excluded requests included. The edge counts what Cloudflare estimates it served, cached answers included; the origin counts what the services logged. They count different things and are never added. `,
+        t.hosts.length > logged.length ? `${plural(t.hosts.length - logged.length, 'host isn\'t', 'hosts aren\'t')} logged at the origin: unknown there, not zero.` : ''));
   }
 
   // logsCard is Blackbox's collection state.
   function logsCard(l) {
-    return h('article', { class: 'card panel' },
-      h('div', { class: 'panel-head' }, h('div', { class: 'panel-title' }, iconFor('▤'), 'Log collection')),
+    return h('article', { class: 'card panel' }, panelHead('▤', 'Log collection', h('a', { href: '#/logs' }, 'Logs')),
       l ? [
         kv('Stored', `${fmtBytes(l.stored_bytes)} of ${fmtBytes(l.max_bytes)}`),
         l.max_bytes ? storageBar(l) : null,
@@ -1631,42 +1903,43 @@
   // ---------- Activity ----------
 
   // renderActivity is the Activity timeline, filtered by project and kind.
-  async function renderActivity({ page, params }) {
+  async function renderActivity({ page, params, signal }) {
     const range = params.get('range') || state.range;
-    const a = await api(`/api/v1/activity?range=${encodeURIComponent(range)}`);
+    const a = await api(`/api/v1/activity?range=${encodeURIComponent(range)}`, { signal });
     setUpdated(a.generated_at);
     const project = params.get('project') || '';
     const kind = params.get('kind') || '';
-    const events = a.events.filter((e) => (!project || e.project === project) && (!kind || e.kind === kind));
-    const nav = (changes) => { location.hash = hashFor('activity', { range: params.get('range'), project, kind, ...changes }); };
-    const kinds = { deploy: 'Deploy', deploy_failed: 'Failed deploy', state: 'Health change', log_gap: 'Log gap' };
+    const inKind = (e) => !kind || e.kind === kind || (kind === 'deploy' && e.kind === 'deploy_failed');
+    const mine = a.events.filter((e) => !project || e.project === project);
+    const events = mine.filter(inKind);
+    const nav = (changes) => { state.pages.activity = 0; location.hash = hashFor('activity', { range: params.get('range'), project, kind, ...changes }); };
     const projects = project && !a.projects.includes(project) ? [...a.projects, project] : a.projects;
+    const count = (k) => mine.filter((e) => e.kind === k).length;
+    let errs = null;
+    if (a.errors) {
+      errs = { error: 0, warn: 0 };
+      for (const b of a.errors.buckets) if (!project || b.project === project) { errs.error += b.error; errs.warn += b.warn; }
+    }
+    const list = paged('activity', events, 30, (rows) => h('div', { class: 'timeline-list' }, rows.map((e) => eventItem(e))));
     return [
-      heading(page),
-      h('div', { class: 'filters' },
-        h('select', { class: 'select', 'aria-label': 'Project', onchange: (e) => nav({ project: e.target.value }) },
-          h('option', { value: '' }, 'All projects'), projects.map((p) => h('option', { value: p, selected: p === project }, p))),
-        h('select', { class: 'select', 'aria-label': 'Kind', onchange: (e) => nav({ kind: e.target.value }) },
-          h('option', { value: '' }, 'Every kind'), Object.entries(kinds).map(([k, l]) => h('option', { value: k, selected: k === kind }, l))),
-        h('span', { class: 'pill' }, rangeLabel(range)),
-        h('a', { href: hashFor('logs', { project: 'lighthouse', q: 'deploy', range }) }, 'Lighthouse\'s deploy log')),
+      heading(page, h('a', { class: 'btn', href: hashFor('logs', { project: 'lighthouse', q: 'deploy', range }) }, icon('logs', 15), 'Lighthouse\'s deploy log')),
       sourceWarnings(a.sources),
+      h('div', { class: 'grid g4' },
+        tile('Deploys', 'deploy', fmtCount(count('deploy') + count('deploy_failed')), count('deploy_failed') ? h('span', { class: 'red' }, `${count('deploy_failed')} failed`) : 'None failed'),
+        tile('Health changes', 'pulse', fmtCount(count('state')), 'Down or degraded spells, from Sonar'),
+        tile('Error lines', 'errors', errs ? h('span', { class: errs.error ? 'red' : '' }, fmtCount(errs.error)) : '—', errs ? plural(errs.warn, 'warning', 'warnings') : 'Blackbox can\'t be read',
+          null, hashFor('logs', { level: 'error', range, project })),
+        tile('Log gaps', 'alert', fmtCount(count('log_gap')), 'Times Blackbox may have missed lines')),
       errorChartCard(a.errors, range, project),
-      h('article', { class: 'card panel' },
-        h('div', { class: 'panel-head' }, h('div', { class: 'panel-title' }, iconFor('⌁'), 'Timeline'),
-          h('span', { class: 'muted' }, plural(events.length, 'event', 'events'))),
-        events.length ? events.map((e) => h('div', { class: 'event' },
-          h('div', { class: 'event-time', title: fmtFull(e.at) }, fmtTime(e.at)),
-          h('div', null, h('span', { class: `kind ${e.kind}` }, kinds[e.kind] || e.kind)),
-          h('div', null,
-            h('div', { class: 'event-title' }, e.title),
-            e.detail ? h('div', { class: 'event-detail' }, e.detail) : null,
-            h('div', { class: 'log-actions' },
-              e.link ? h('a', { href: e.link }, 'Logs around it') : null,
-              e.deploy_id ? stepsToggle(e.deploy_id) : null)),
-          h('div', { class: 'event-src' }, e.source)))
-          : h('div', { class: 'empty' }, 'Nothing happened in this range, as far as the connected sources know.')),
-      h('ul', { class: 'notes' }, a.notes.map((n) => h('li', null, n))),
+      h('article', { class: 'card panel grid' },
+        panelHead('⌁', h('span', null, 'Timeline ', h('span', { class: 'sub' }, `${plural(events.length, 'event', 'events')}, newest first`))),
+        h('div', { class: 'toolbar' },
+          h('select', { class: 'select', 'aria-label': 'Project', onchange: (e) => nav({ project: e.target.value }) },
+            h('option', { value: '' }, 'All projects'), projects.map((p) => h('option', { value: p, selected: p === project }, p))),
+          segment('Kind', [['', 'All events'], ['deploy', 'Deploys'], ['deploy_failed', 'Failed deploys'], ['state', 'Health'], ['log_gap', 'Log gaps']], kind, (v) => nav({ kind: v }))),
+        events.length ? list.body : h('div', { class: 'empty' }, 'Nothing matches in this range, as far as the connected sources know.'),
+        list.foot),
+      h('ul', { class: 'notes' }, a.notes.map((x) => h('li', null, x))),
     ];
   }
 
@@ -1676,7 +1949,8 @@
     if (!errors) return h('article', { class: 'card panel grid' }, panelHead('▥', title), h('div', { class: 'empty' }, 'Blackbox can\'t be read.'));
     const span = rangeMs(range);
     const step = errors.bucket === 'day' ? 864e5 : 36e5;
-    const end = Math.ceil(Date.now() / step) * step, start = end - Math.ceil(span / step) * step;
+    // Whole buckets covering the range, so the bucket the range starts in is kept.
+    const end = Math.ceil(Date.now() / step) * step, start = Math.floor((Date.now() - span) / step) * step;
     const n = Math.round((end - start) / step);
     const err = new Array(n).fill(0), warn = new Array(n).fill(0);
     for (const b of errors.buckets) {
@@ -1686,13 +1960,14 @@
     }
     const totalErr = err.reduce((x, y) => x + y, 0), totalWarn = warn.reduce((x, y) => x + y, 0);
     return h('article', { class: 'card panel grid' },
-      panelHead('▥', title, h('span', { class: 'muted' }, `${fmtCount(totalErr)} errors, ${fmtCount(totalWarn)} warnings · per ${errors.bucket}`)),
+      panelHead('▥', h('span', null, `${title} `, h('span', { class: 'sub' }, `${rangeLabel(range)} · per ${errors.bucket}`)),
+        h('span', { class: 'muted' }, `${fmtCount(totalErr)} errors · ${fmtCount(totalWarn)} warnings`)),
       barChart({ start, step, err, warn }),
       h('div', { class: 'legend' }, h('span', null, h('i', { style: { background: COLORS.err } }), 'Errors'), h('span', null, h('i', { style: { background: COLORS.warn } }), 'Warnings')));
   }
 
-  // barChart is error and warning lines per bucket, at its container's width.
-  function barChart({ start, step, err, warn, height = 120 }) {
+  // barChart is two counts per bucket, stacked, at its container's width.
+  function barChart({ start, step, err, warn, height = 130, names = ['errors', 'warnings'], label = 'Error and warning lines per bucket', day = false }) {
     const wrap = h('div', { class: 'chart-wrap' });
     const draw = (W) => {
       const pad = { l: 40, r: 8, t: 8, b: 20 }, H = height, n = err.length;
@@ -1700,25 +1975,29 @@
       if (top < 10) top = Math.ceil(top / 2) * 2; // the middle line stays a whole number
       const bw = (W - pad.l - pad.r) / n;
       const Y = (v) => H - pad.b - (H - pad.t - pad.b) * v / top;
-      const svg = s('svg', { class: 'chart', width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Error and warning lines per bucket' });
+      const svg = s('svg', { class: 'chart', width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': label });
       for (const f of [0, 0.5, 1]) svg.append(s('line', { class: 'grid-line', x1: pad.l, x2: W - pad.r, y1: Y(f * top), y2: Y(f * top) }),
         s('text', { x: pad.l - 6, y: Y(f * top) + 3, 'text-anchor': 'end' }, fmtCount(Math.round(f * top))));
       for (let i = 0; i < n; i++) {
         const x = pad.l + i * bw + bw * 0.15, w = Math.max(1, bw * 0.7);
-        const label = `${fmtFull(new Date(start + i * step).toISOString())}: ${err[i]} errors, ${warn[i]} warnings`;
-        if (err[i]) svg.append(s('rect', { x, y: Y(err[i]), width: w, height: Y(0) - Y(err[i]), fill: COLORS.err, rx: 1 }, s('title', null, label)));
-        if (warn[i]) svg.append(s('rect', { x, y: Y(err[i] + warn[i]), width: w, height: Y(0) - Y(warn[i]), fill: COLORS.warn, rx: 1 }, s('title', null, label)));
+        const at = new Date(start + i * step);
+        const tip = `${day ? at.toLocaleDateString([], { dateStyle: 'medium' }) : fmtFull(at.toISOString())}: ${err[i]} ${names[0]}, ${warn[i]} ${names[1]}`;
+        // A hit area as tall as the plot, so a small bar is easy to point at.
+        svg.append(s('rect', { x: pad.l + i * bw, y: pad.t, width: bw, height: H - pad.t - pad.b, fill: 'transparent' }, s('title', null, tip)));
+        if (err[i]) svg.append(s('rect', { x, y: Y(err[i]), width: w, height: Y(0) - Y(err[i]), fill: COLORS.err, rx: 1.5 }, s('title', null, tip)));
+        if (warn[i]) svg.append(s('rect', { x, y: Y(err[i] + warn[i]), width: w, height: Math.max(0, Y(0) - Y(warn[i]) - (err[i] ? 1 : 0)), fill: COLORS.warn, rx: 1.5 }, s('title', null, tip)));
       }
       const ticks = W < 500 ? 3 : 6;
       for (let k = 0; k <= ticks; k++) {
         const t = start + (n * step) * k / ticks;
-        svg.append(s('text', { x: pad.l + (W - pad.l - pad.r) * k / ticks, y: H - 5, 'text-anchor': k === 0 ? 'start' : k === ticks ? 'end' : 'middle' }, tickLabel(t, n * step)));
+        svg.append(s('text', { x: pad.l + (W - pad.l - pad.r) * k / ticks, y: H - 5, 'text-anchor': k === 0 ? 'start' : k === ticks ? 'end' : 'middle' }, tickLabel(t, n * step, day ? 'day' : undefined)));
       }
       put(wrap, svg);
     };
     let lastW = 0;
     const ro = new ResizeObserver(() => {
-      if (!wrap.isConnected) { ro.disconnect(); return; }
+      // Built before its page is shown, it waits; drawn and then removed, it stops.
+      if (!wrap.isConnected) { if (lastW) ro.disconnect(); return; }
       const w = Math.floor(wrap.clientWidth);
       if (w > 0 && w !== lastW) { lastW = w; draw(w); }
     });
@@ -1732,7 +2011,7 @@
   // stepsToggle shows a Lighthouse deploy's steps, loaded when first opened.
   function stepsToggle(id) {
     const box = h('div', { class: 'steps', hidden: true });
-    const btn = h('button', { class: 'link-btn', type: 'button', 'aria-expanded': 'false', onclick: async () => {
+    const btn = h('button', { class: 'link-btn', type: 'button', 'aria-expanded': 'false', 'data-fk': `steps-${id}`, onclick: async () => {
       box.hidden = !box.hidden;
       btn.setAttribute('aria-expanded', String(!box.hidden));
       if (box.hidden || box.childNodes.length) return;
@@ -1748,7 +2027,7 @@
       } catch (err) {
         put(box, h('div', { class: 'muted' }, err.message));
       }
-    } }, 'Steps');
+    } }, 'Deploy steps');
     return [btn, box];
   }
 
@@ -1756,14 +2035,14 @@
   function sourceWarnings(sources) {
     const bad = sources.filter((x) => x.state === 'unavailable' || x.state === 'stale');
     if (!bad.length) return null;
-    return h('div', { class: 'error-box grid' }, bad.map((x) => h('div', null, h('strong', null, `${x.name}: `), x.detail || LABEL[x.state])));
+    return h('div', { class: 'callout bad', role: 'status' }, bad.map((x) => h('div', null, h('strong', null, `${x.name}: `), x.detail || LABEL[x.state])));
   }
 
   // ---------- Logs ----------
   const LOG_RANGES = ['1h', '24h', '7d', '30d'];
 
-  // renderLogs is the Logs page: its filters, chart and results.
-  async function renderLogs({ page, params }) {
+  // renderLogs is the Logs page: its figures, chart and the explorer.
+  async function renderLogs({ page, params, signal }) {
     const filters = {
       range: params.get('range') || (params.get('from') ? '' : '1h'),
       from: params.get('from') || '', to: params.get('to') || '',
@@ -1771,12 +2050,15 @@
       q: params.get('q') || '', version: params.get('version') || '',
     };
     const around = params.get('around');
-    let logSources = [];
-    try { logSources = (await api('/api/v1/log-sources')).sources; } catch { /* the search below reports it */ }
+    const [srcs, ec] = await Promise.all([soft(api('/api/v1/log-sources', { signal })),
+      filters.range && !around ? soft(api(`/api/v1/error-counts?range=${encodeURIComponent(filters.range)}`, { signal })) : Promise.resolve(null),
+      state.overview || around ? null : soft(loadOverview({ countOnly: true, signal }))]);
+    const logSources = srcs.value ? srcs.value.sources : [];
     const projects = [...new Set(logSources.map((x) => x.project).filter(Boolean))].sort();
     if (filters.project && !projects.includes(filters.project)) projects.push(filters.project);
 
-    const form = h('form', { class: 'filters', onsubmit: (e) => {
+    const level = h('input', { type: 'hidden', name: 'level', value: filters.level });
+    const form = h('form', { class: 'toolbar', role: 'search', onsubmit: (e) => {
       e.preventDefault();
       const f = new FormData(e.target);
       const next = {};
@@ -1784,44 +2066,44 @@
       if (next.range === 'custom') { next.range = ''; next.from = filters.from; next.to = filters.to; }
       location.hash = hashFor('logs', next);
     } },
-    h('input', { class: 'input', type: 'search', name: 'q', placeholder: 'Text in the message or fields…', 'aria-label': 'Search text', value: filters.q, maxlength: 200 }),
-    h('select', { class: 'select', name: 'project', 'aria-label': 'Project' },
+    h('label', { class: 'search-box' }, icon('search', 14), h('input', { type: 'search', name: 'q', placeholder: 'Text in the message or fields…', 'aria-label': 'Search text', value: filters.q, maxlength: 200 })),
+    h('select', { class: 'select', name: 'project', 'aria-label': 'Project', onchange: (e) => e.target.form.requestSubmit() },
       h('option', { value: '' }, 'All projects'), projects.map((p) => h('option', { value: p, selected: p === filters.project }, p))),
-    h('select', { class: 'select', name: 'level', 'aria-label': 'Level' },
-      [['', 'Every level'], ['error', 'Errors'], ['warn', 'Warnings and up'], ['info', 'Info and up'], ['debug', 'Debug and up']]
-        .map(([v, l]) => h('option', { value: v, selected: v === filters.level }, l))),
-    h('select', { class: 'select', name: 'range', 'aria-label': 'Time range' },
+    level,
+    segment('Level', [['', 'All levels'], ['error', 'Errors'], ['warn', 'Warnings +'], ['info', 'Info +']], filters.level, (v) => { level.value = v; form.requestSubmit(); }),
+    h('select', { class: 'select', name: 'range', 'aria-label': 'Time range', onchange: (e) => e.target.form.requestSubmit() },
       !filters.range ? h('option', { value: 'custom', selected: true }, 'Chosen window') : null,
       LOG_RANGES.map((r) => h('option', { value: r, selected: r === filters.range }, rangeLabel(r)))),
-    h('input', { class: 'input short', name: 'version', placeholder: 'Version', 'aria-label': 'Version', value: filters.version, maxlength: 100 }),
+    h('input', { class: 'input short', name: 'version', placeholder: 'Version', 'aria-label': 'Version', value: filters.version, maxlength: 100, style: { width: '110px' } }),
     h('button', { class: 'btn', type: 'submit' }, 'Search'));
 
-    const out = [heading(page), form];
-    // How warnings and errors spread over the range, from Blackbox's counts.
-    if (filters.range && !around) {
-      try {
-        const ec = await api(`/api/v1/error-counts?range=${encodeURIComponent(filters.range)}`);
-        if (ec.errors) out.push(errorChartCard(ec.errors, filters.range, filters.project));
-      } catch { /* the search below says what's wrong */ }
-    }
-    if (filters.from || filters.to) {
-      out.push(h('p', { class: 'note' }, `Window: ${filters.from ? fmtFull(filters.from) : 'start'} to ${filters.to ? fmtFull(filters.to) : 'now'}.`));
-    }
+    const errs = ec && ec.value && ec.value.errors ? ec.value.errors.buckets.reduce((a, b) => (!filters.project || b.project === filters.project
+      ? { error: a.error + b.error, warn: a.warn + b.warn } : a), { error: 0, warn: 0 }) : null;
+    const scope = filters.project ? ` in ${filters.project}` : '';
+    const mine = logSources.filter((x) => !filters.project || x.project === filters.project);
+    const l = state.overview && state.overview.logs;
+    const out = [heading(page),
+      filters.range && !around ? h('div', { class: 'grid g4' },
+        tile(`Errors, ${shortRange(filters.range)}`, 'errors', errs ? h('span', { class: errs.error ? 'red' : '' }, fmtCount(errs.error)) : '—', errs ? `Error lines${scope}` : 'Blackbox can\'t be read'),
+        tile(`Warnings, ${shortRange(filters.range)}`, 'alert', errs ? fmtCount(errs.warn) : '—', errs ? `Warning lines${scope}` : ''),
+        tile('Log streams', 'layers', srcs.value ? fmtCount(mine.reduce((n, x) => n + x.open_streams, 0)) : '—', srcs.value ? `Open now, from ${plural(mine.length, 'service', 'services')}` : 'Blackbox can\'t be read'),
+        tile('Stored', 'disk', l ? fmtBytes(l.stored_bytes) : '—', l ? `of Blackbox's ${fmtBytes(l.max_bytes)} cap` : 'Not read yet', l && l.max_bytes ? storageBar(l) : null)) : null];
+    if (ec && ec.value && ec.value.errors) out.push(errorChartCard(ec.value.errors, filters.range, filters.project));
     if (around) out.push(await contextPanel(around));
 
-    const results = h('div', { class: 'logs' });
+    const results = h('div', { class: 'logs flush-logs' });
     const footer = h('div', { class: 'pager' });
-    const summary = h('span', { class: 'muted' });
+    const summary = h('span', { class: 'sub' });
     const query = { limit: '100' };
     for (const k of ['range', 'from', 'to', 'project', 'level', 'q', 'version']) if (filters[k]) query[k] = filters[k];
     let count = 0;
     const loadPage = async (cursor) => {
       const q = new URLSearchParams(query);
       if (cursor) q.set('cursor', cursor);
-      const res = await api(`/api/v1/logs?${q}`);
+      const res = await api(`/api/v1/logs?${q}`, cursor ? {} : { signal });
       count += res.records.length;
       results.append(...res.records.map((r) => logRow(r)));
-      summary.textContent = `${plural(count, 'line', 'lines')}, newest first${res.unknown_left_out ? ` · ${res.unknown_left_out} lines without a level left out` : ''}`;
+      summary.textContent = `${plural(count, 'line', 'lines')}, newest first${res.unknown_left_out ? ` · ${res.unknown_left_out} without a level left out` : ''}`;
       put(footer, res.next_cursor
         ? h('button', { class: 'btn', type: 'button', onclick: async (e) => {
           e.target.disabled = true;
@@ -1830,15 +2112,19 @@
         : (count ? h('span', { class: 'muted' }, 'End of the results.') : null));
       if (!count) put(results, h('div', { class: 'empty' }, 'No lines match.'));
     };
+    const window = filters.from || filters.to ? `Window: ${filters.from ? fmtFull(filters.from) : 'start'} to ${filters.to ? fmtFull(filters.to) : 'now'}. ` : '';
+    const filtered = ['project', 'level', 'q', 'version'].some((k) => filters[k]);
+    const panel = (body) => h('article', { class: 'card panel grid' },
+      panelHead('▤', h('span', null, 'Log explorer ', summary)), form, body,
+      h('div', { class: 'panel-foot' }, window, 'Select a line for its fields and the lines around it. Times are your local time. ',
+        filtered ? h('a', { href: hashFor('logs', { range: filters.range }) }, 'Clear filters') : null));
     try {
       await loadPage('');
     } catch (err) {
-      return [...out, h('div', { class: 'error-box' }, err.message)];
+      if (err && err.name === 'AbortError') throw err;
+      return [...out, panel(h('div', { class: 'error-box' }, err.message))];
     }
-    out.push(h('article', { class: 'card panel' },
-      h('div', { class: 'panel-head' }, h('div', { class: 'panel-title' }, iconFor('▤'), 'Lines'), summary),
-      results, footer,
-      h('p', { class: 'note' }, 'Select a line for its fields and the lines around it. Times are your local time.')));
+    out.push(panel([results, footer]));
     return out;
   }
 
@@ -1847,11 +2133,10 @@
     try {
       const c = await api(`/api/v1/logs/${encodeURIComponent(id)}/context?before=30&after=30`);
       return h('article', { class: 'card panel grid' },
-        h('div', { class: 'panel-head' }, h('div', { class: 'panel-title' }, iconFor('⌖'), 'Line in context'),
-          h('span', { class: 'muted' }, 'Same container, 30 lines either side')),
-        h('div', { class: 'logs' }, c.records.map((r) => logRow(r, { target: r.id === c.target }))));
+        panelHead('⌖', h('span', null, 'Line in context ', h('span', { class: 'sub' }, 'Same container, 30 lines either side'))),
+        h('div', { class: 'logs flush-logs' }, c.records.map((r) => logRow(r, { target: r.id === c.target }))));
     } catch (err) {
-      return h('div', { class: 'error-box grid' }, err.message);
+      return h('div', { class: 'error-box' }, err.message);
     }
   }
 
@@ -1860,8 +2145,8 @@
     const lvl = r.level || 'unknown';
     const where = `${r.project || r.container}${r.service && r.service !== r.project ? `/${r.service}` : ''}`;
     const more = h('div', { class: 'log-more', hidden: true });
-    const row = h('div', { class: `log row-${lvl}${target ? ' target' : ''}` },
-      h('button', { class: 'log-line', type: 'button', 'aria-expanded': 'false', onclick: (e) => {
+    return h('div', { class: `log row-${lvl}${target ? ' target' : ''}` },
+      h('button', { class: 'log-line', type: 'button', 'aria-expanded': 'false', 'data-fk': `log-${r.id}`, onclick: (e) => {
         const btn = e.currentTarget;
         const open = more.hidden;
         more.hidden = !open;
@@ -1873,7 +2158,6 @@
       h('span', { class: 'log-src', title: where }, where),
       h('span', { class: 'log-msg' }, r.message, r.truncated ? h('span', { class: 'muted' }, ' [cut short]') : null)),
       more);
-    return row;
   }
 
   // fillDetails puts a log line's fields and links into el.
@@ -1908,87 +2192,125 @@
   // ---------- Incidents ----------
 
   // renderIncidents is the Incidents page.
-  async function renderIncidents({ page }) {
-    const inc = await api('/api/v1/incidents');
+  async function renderIncidents({ page, params, signal }) {
+    const [inc, ov] = await Promise.all([api('/api/v1/incidents', { signal }), state.overview ? Promise.resolve({ value: state.overview }) : soft(loadOverview({ signal }))]);
     setUpdated(inc.generated_at);
+    const o = ov.value;
+    const active = o ? o.projects.filter((p) => p.state === 'down' || p.state === 'degraded') : null;
+    const project = params.get('project') || '', which = params.get('state') || '';
+    const nav = (changes) => { state.pages.incidents = 0; location.hash = hashFor('incidents', { project, state: which, ...changes }); };
+    const rows = (inc.incidents || []).filter((i) => (!project || i.project === project) && (!which || i.state === which));
+    const projects = [...new Set((inc.incidents || []).map((i) => i.project))].sort();
+    const cov = inc.availability.filter((a) => isNum(a.uptime_30d.coverage_pct));
+    const avgCov = cov.length ? cov.reduce((n, a) => n + a.uptime_30d.coverage_pct, 0) / cov.length : null;
+    const list = paged('incidents', rows, 12, (part) => h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
+      h('thead', null, h('tr', null, h('th', null, 'Began'), h('th', null, 'Project'), h('th', null, 'State'), h('th', { class: 'num' }, 'Lasted'), h('th', null, 'What wasn\'t up'))),
+      h('tbody', null, part.map((i) => h('tr', rowOpens(() => openProject(i.project), `Open ${i.project}`),
+        h('td', { class: 'mono', title: `${fmtFull(i.start)} to ${fmtFull(i.end)}` }, fmtTime(i.start)),
+        h('td', { class: 'name-cell' }, i.project), h('td', null, badge(i.state)),
+        h('td', { class: 'num' }, fmtSeconds((Date.parse(i.end) - Date.parse(i.start)) / 1000)),
+        h('td', { class: 'muted wrap' }, i.detail)))))));
+    // Down and degraded projects per day, over 90 days.
+    const step = 864e5, end = Math.floor(Date.now() / step) * step + step, start = end - 90 * step;
+    const down = new Array(90).fill(0), degraded = new Array(90).fill(0);
+    const perProject = new Map();
+    for (const d of inc.days) {
+      const i = Math.floor((Date.parse(`${d.date}T00:00:00Z`) - start) / step);
+      if (i >= 0 && i < 90) (d.state === 'down' ? down : degraded)[i]++;
+      perProject.set(d.project, (perProject.get(d.project) || 0) + 1);
+    }
+    const ranked = [...perProject.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+    const days = new Map(o ? o.projects.map((p) => [p.name, p.days]) : []);
+    const mon = new Map(o ? o.projects.map((p) => [p.name, p.monitoring]) : []);
     return [
-      heading(page, inc.overall ? h('span', { class: 'pill' }, `Public projects, 30 days: ${fmtUptime(inc.overall)} up`) : null),
+      heading(page, inc.overall ? h('span', { class: 'pill', title: 'Public projects, last 30 days' }, `Public projects: ${fmtUptime(inc.overall)} up, 30 days`) : null),
       sourceWarnings(inc.sources),
+      !active ? banner('neutral', 'info', 'Current states are unknown', 'Sonar\'s current states couldn\'t be read.')
+        : active.length ? banner(active.some((p) => p.state === 'down') ? 'down' : 'warn', 'alert', `${plural(active.length, 'project is', 'projects are')} down or degraded now`,
+          active.map((p, i) => [i ? ' · ' : '', h('button', { type: 'button', class: 'link-btn', onclick: () => openProject(p.name) }, `${p.name} ${LABEL[p.state].toLowerCase()}`)]))
+          : banner('', 'check', 'No active incidents', 'Every project Sonar reports is up now.'),
+      h('div', { class: 'grid g4' },
+        tile('Active now', 'alert', active ? h('span', { class: active.length ? 'red' : '' }, fmtCount(active.length)) : '—', 'Down or degraded now'),
+        tile('Incidents, 30 days', 'bell', inc.incidents ? fmtCount(inc.incidents.length) : '—', inc.incidents ? 'Down or degraded spells' : 'Sonar\'s state changes can\'t be read'),
+        tile('Affected project-days, 90 days', 'chart', fmtCount(inc.days.length), `${plural(perProject.size, 'project', 'projects')} affected`),
+        tile('Observed, 30 days', 'gauge', isNum(avgCov) ? fmtPct(avgCov, avgCov >= 99.5 ? 1 : 0) : '—', 'Average share of time Sonar observed')),
+      h('div', { class: 'grid split' },
+        h('article', { class: 'card panel' }, panelHead('▥', h('span', null, 'Incident activity ', h('span', { class: 'sub' }, 'Projects down or degraded each day, 90 days'))),
+          barChart({ start, step, err: down, warn: degraded, names: ['down', 'degraded'], label: 'Projects down or degraded each day', day: true }),
+          h('div', { class: 'legend' }, h('span', null, h('i', { style: { background: COLORS.err } }), 'Down'), h('span', null, h('i', { style: { background: COLORS.warn } }), 'Degraded'))),
+        h('article', { class: 'card panel' }, panelHead('◇', h('span', null, 'Most affected ', h('span', { class: 'sub' }, 'Days with trouble, 90 days'))),
+          ranked.length ? h('div', { class: 'bars top-list' }, ranked.map(([name, nDays]) => h('div', { class: 'top-row' },
+            h('button', { class: 'link-btn top-name', type: 'button', onclick: () => openProject(name) }, name),
+            h('div', { class: 'bar-track' }, h('div', { class: 'bar-fill bad', style: { width: `${Math.max(2, nDays / ranked[0][1] * 100)}%` } })),
+            h('span', { class: 'bar-value' }, plural(nDays, 'day', 'days')))))
+            : h('div', { class: 'empty' }, inc.availability.length ? 'No project was down or degraded in the last 90 days.' : 'Sonar can\'t be read.'))),
       h('article', { class: 'card panel grid' },
-        panelHead('⚠', 'Incidents, last 30 days', inc.incidents ? h('span', { class: 'muted' }, plural(inc.incidents.length, 'incident', 'incidents')) : null),
+        panelHead('⚠', h('span', null, 'Incident history ', h('span', { class: 'sub' }, `${plural(rows.length, 'incident', 'incidents')}, last 30 days`))),
+        inc.incidents && inc.incidents.length ? h('div', { class: 'toolbar' },
+          h('select', { class: 'select', 'aria-label': 'Project', onchange: (e) => nav({ project: e.target.value }) },
+            h('option', { value: '' }, 'All projects'), projects.map((p) => h('option', { value: p, selected: p === project }, p))),
+          segment('State', [['', 'All'], ['down', 'Down'], ['degraded', 'Degraded']], which, (v) => nav({ state: v }))) : null,
         !inc.incidents ? h('div', { class: 'empty' }, 'Sonar\'s state changes can\'t be read.')
-          : !inc.incidents.length ? h('div', { class: 'empty' }, 'No project was down or degraded in the last 30 days.')
-            : h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
-              h('thead', null, h('tr', null, h('th', null, 'Began'), h('th', null, 'Project'), h('th', null, 'State'), h('th', { class: 'num' }, 'Lasted'), h('th', null, 'What wasn\'t up'))),
-              h('tbody', null, inc.incidents.map((i) => h('tr', rowOpens(() => openProject(i.project), `Open ${i.project}`),
-                h('td', { class: 'mono', title: `${fmtFull(i.start)} to ${fmtFull(i.end)}` }, fmtTime(i.start)),
-                h('td', { class: 'name-cell' }, i.project), h('td', null, badge(i.state)),
-                h('td', { class: 'num' }, fmtSeconds((Date.parse(i.end) - Date.parse(i.start)) / 1000)),
-                h('td', { class: 'muted wrap' }, i.detail))))))),
-      h('div', { class: 'grid grid-1-1' },
-        h('article', { class: 'card panel' },
-          h('div', { class: 'panel-head' }, h('div', { class: 'panel-title' }, iconFor('⚠'), 'Days with trouble'),
-            h('span', { class: 'muted' }, `${inc.days.length} in 90 days`)),
-          inc.days.length ? h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
-            h('thead', null, h('tr', null, h('th', null, 'Day (UTC)'), h('th', null, 'Project'), h('th', null, 'Worst'),
-              h('th', { class: 'num' }, 'Down'), h('th', { class: 'num' }, 'Degraded'), h('th', { class: 'num' }, 'Uptime'))),
-            h('tbody', null, inc.days.map((d) => h('tr', rowOpens(() => openProject(d.project), `Open ${d.project}`),
-              h('td', { class: 'mono' }, d.date), h('td', { class: 'name-cell' }, d.project), h('td', null, badge(d.state)),
-              h('td', { class: 'num' }, d.down_minutes ? fmtMinutes(d.down_minutes) : '—'),
-              h('td', { class: 'num' }, d.degraded_minutes ? fmtMinutes(d.degraded_minutes) : '—'),
-              h('td', { class: 'num' }, isNum(d.uptime_pct) ? `${d.uptime_pct.toFixed(2)}%` : '—',
-                h('div', { class: 'cov' }, `${Math.round(d.coverage_pct)}% observed`)))))))
-            : h('div', { class: 'empty' }, inc.availability.length ? 'No project was down or degraded in the last 90 days.' : 'Sonar can\'t be read.')),
-        h('article', { class: 'card panel' },
-          h('div', { class: 'panel-head' }, h('div', { class: 'panel-title' }, iconFor('◇'), 'Availability')),
-          h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
-            h('thead', null, h('tr', null, h('th', null, 'Project'), h('th', null, 'Monitoring'), h('th', { class: 'num' }, '30 days'), h('th', { class: 'num' }, '90 days'))),
-            h('tbody', null, inc.availability.map((a) => h('tr', rowOpens(() => openProject(a.project), `Open ${a.project}`),
-              h('td', { class: 'name-cell' }, a.project), h('td', { class: 'muted' }, a.monitoring),
-              h('td', { class: 'num' }, fmtUptime(a.uptime_30d), h('div', { class: 'cov' }, `${Math.round(a.uptime_30d.coverage_pct)}% observed`)),
-              h('td', { class: 'num' }, fmtUptime(a.uptime_90d), h('div', { class: 'cov' }, `${Math.round(a.uptime_90d.coverage_pct)}% observed`))))))))),
-      h('ul', { class: 'notes' }, inc.notes.map((n) => h('li', null, n))),
+          : !rows.length ? h('div', { class: 'empty' }, inc.incidents.length ? 'No incident matches.' : 'No project was down or degraded in the last 30 days.')
+            : [list.body, list.foot]),
+      h('article', { class: 'card panel grid' }, panelHead('◇', 'Availability by project'),
+        h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
+          h('thead', null, h('tr', null, h('th', null, 'Project'), h('th', null, 'Monitoring'), h('th', { class: 'num' }, '30 days'), h('th', { class: 'num' }, '90 days'), h('th', null, '30-day history'))),
+          h('tbody', null, inc.availability.length ? inc.availability.map((a) => h('tr', rowOpens(() => openProject(a.project), `Open ${a.project}`),
+            h('td', { class: 'name-cell' }, a.project), h('td', null, monitoringBadge(mon.get(a.project) || a.monitoring)),
+            h('td', { class: 'num' }, fmtUptime(a.uptime_30d), h('div', { class: 'cov' }, `${Math.round(a.uptime_30d.coverage_pct)}% observed`)),
+            h('td', { class: 'num' }, fmtUptime(a.uptime_90d), h('div', { class: 'cov' }, `${Math.round(a.uptime_90d.coverage_pct)}% observed`)),
+            h('td', null, dayStrip((days.get(a.project) || []).slice(-30)))))
+            : h('tr', null, h('td', { colspan: 5, class: 'empty' }, 'Sonar can\'t be read.')))))),
+      h('ul', { class: 'notes' }, inc.notes.map((x) => h('li', null, x))),
     ];
   }
 
   // ---------- Sources ----------
   const SOURCE_INFO = {
-    sonar: { gives: 'Each project\'s state, version, uptime, history and state changes; the host\'s CPU, memory, swap, load, disk and network; '
-      + 'every container with its use and restarts; outside checks; sparkdb\'s connections and sizes; and disk use per project.' },
-    blackbox: { gives: 'Log search, the lines around a line, error counts per project, repeated errors, log sources, gaps and collection health.' },
-    lighthouse: { gives: 'Deploy records with their steps, rollbacks, releases, and each project\'s deploy state.' },
-    tide: { gives: 'Visitors, sessions, journeys, referrers, automated agents, cross-project moves and request statistics for the sites that log their requests, '
-      + 'with how complete each answer is, read by the Analytics pages; and every site\'s traffic at the edge and the origin, on the Spark page.', link: '#/analytics/collection' },
+    sonar: { icon: 'pulse', gives: 'Project states, versions, uptime and history; the host\'s CPU, memory, disk and network; containers; outside checks; sparkdb.' },
+    blackbox: { icon: 'logs', gives: 'Log search and context, error counts, repeated errors, log sources, gaps and collection health.' },
+    lighthouse: { icon: 'deploy', gives: 'Deploy records with their steps, rollbacks, releases, and each project\'s deploy state.' },
+    tide: { icon: 'chart', gives: 'Visitors, sessions, journeys, referrers, automated agents and request statistics, and every site\'s traffic at the edge and the origin.', link: ['#/analytics/collection', 'Collection and storage'] },
   };
 
   // renderSources is the Sources page.
-  async function renderSources({ page }) {
-    const o = await loadOverview();
+  async function renderSources({ page, signal }) {
+    const o = await loadOverview({ signal });
     const version = (name) => { const p = o.projects.find((x) => x.name === name); return p && p.version; };
+    const versions = { sonar: version('sonar'), blackbox: o.logs && o.logs.version, lighthouse: version('lighthouse'), tide: version('tide') };
+    const st = sourcesState(o.sources);
     const extra = {
-      sonar: () => [version('sonar') ? h('small', null, `Version ${version('sonar')}`) : null,
-        o.spark.collectors.length ? h('div', { class: 'chips' }, o.spark.collectors.map((c) => h('span', {
-          class: `chip ${c.state === 'available' ? 'ok' : c.state === 'unsupported' ? 'off' : 'warn'}`,
-          title: c.error || (c.last_ok ? `Last reading ${fmtFull(c.last_ok)}` : c.state) }, `${c.name}: ${c.state}`))) : null],
-      blackbox: () => [o.logs && o.logs.version ? h('small', null, `Version ${o.logs.version}`) : null,
-        o.logs ? h('small', null, `Keeps ${fmtBytes(o.logs.stored_bytes)} of ${fmtBytes(o.logs.max_bytes)} · ${plural(o.logs.streams_open, 'stream', 'streams')} open · ${fmtSeconds(o.logs.lag_seconds)} behind`) : null],
-      lighthouse: () => [version('lighthouse') ? h('small', null, `Version ${version('lighthouse')}`) : null],
+      sonar: () => [o.spark.collectors.length ? h('div', { class: 'chips' }, o.spark.collectors.map((c) => h('span', {
+        class: `chip ${c.state === 'available' ? 'ok' : c.state === 'unsupported' ? '' : 'warn'}`,
+        title: c.error || (c.last_ok ? `Last reading ${fmtFull(c.last_ok)}` : c.state) }, `${c.name}: ${c.state}`))) : null],
+      blackbox: () => (o.logs ? [kv('Collector lag', fmtSeconds(o.logs.lag_seconds)), kv('Stored', `${fmtBytes(o.logs.stored_bytes)} of ${fmtBytes(o.logs.max_bytes)}`)] : null),
     };
     return [
       heading(page),
-      h('article', { class: 'card panel grid' }, o.sources.map((x) => {
+      st.bad.length ? banner('warn', 'alert', `${st.ok} of ${st.on} connected sources answering`, `${st.bad.map((x) => x.name).join(', ')}: Vista shows their last answer, marked stale, and live states as unknown.`)
+        : banner('', 'check', `${st.on} of ${st.on} connected sources answering`, st.off ? `${plural(st.off, 'source isn\'t', 'sources aren\'t')} connected, so ${st.off === 1 ? 'its' : 'their'} pages say so instead of showing figures.` : 'Every source Vista reads is answering.'),
+      h('div', { class: 'grid g4 align-start' }, o.sources.map((x) => {
         const info = SOURCE_INFO[x.id] || {};
-        return h('div', { class: 'list-row source-row' },
-          h('div', { class: 'list-main' },
-            h('strong', null, x.name),
-            h('small', null, info.gives || ''),
-            extra[x.id] ? extra[x.id]() : null,
-            info.link && x.state !== 'not_connected' ? h('small', null, h('a', { href: info.link }, 'Collection and storage')) : null,
-            x.detail ? h('small', { class: x.state === 'ok' ? '' : `t-${x.state}` }, x.detail) : null,
-            x.last_ok || x.checked_at ? h('small', null,
-              x.checked_at ? `Checked ${ago(x.checked_at)}` : '', x.last_ok ? ` · last answer ${ago(x.last_ok)}` : ' · no answer yet') : null),
-          badge(x.state));
+        return h('article', { class: 'card panel source-card' },
+          h('div', { class: 'source-head' }, h('span', { class: 'source-ico' }, icon(info.icon || 'layers', 18)),
+            h('div', null, h('h2', null, x.name), h('div', { class: 'small' }, versions[x.id] ? `Version ${versions[x.id]}` : 'Version not reported')),
+            badge(x.state)),
+          h('p', null, info.gives || ''),
+          kv('Status', x.detail || LABEL[x.state] || x.state),
+          kv('Last answer', x.last_ok ? h('span', { title: fmtFull(x.last_ok) }, ago(x.last_ok)) : x.state === 'not_connected' ? 'Not connected' : 'No answer yet'),
+          kv('Checked', x.checked_at ? h('span', { title: fmtFull(x.checked_at) }, ago(x.checked_at)) : '—'),
+          extra[x.id] ? extra[x.id]() : null,
+          info.link && x.state !== 'not_connected' ? h('a', { class: 'card-end', href: info.link[0] }, `${info.link[1]} →`) : null);
       })),
+      h('article', { class: 'card panel grid' }, panelHead('◉', 'Collection details'),
+        h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
+          h('thead', null, h('tr', null, h('th', null, 'Source'), h('th', null, 'Status'), h('th', { class: 'num' }, 'Last answer'), h('th', { class: 'num' }, 'Checked'), h('th', null, 'Details'))),
+          h('tbody', null, o.sources.map((x) => h('tr', null,
+            h('td', { class: 'name-cell' }, x.name), h('td', null, badge(x.state)),
+            h('td', { class: 'num', title: x.last_ok ? fmtFull(x.last_ok) : '' }, x.last_ok ? ago(x.last_ok) : '—'),
+            h('td', { class: 'num', title: x.checked_at ? fmtFull(x.checked_at) : '' }, x.checked_at ? ago(x.checked_at) : '—'),
+            h('td', { class: 'muted wrap' }, x.detail || '—'))))))),
       h('ul', { class: 'notes' },
         h('li', null, 'Vista only shows what these sources report. It collects nothing itself, and holds no credentials that can change a project, deploy, restart or read a secret.'),
         h('li', null, 'When a source stops answering, Vista keeps its last answer, marks it stale, and shows live states as unknown.')),
@@ -2001,8 +2323,8 @@
   // start draws the page and wires up the controls.
   function start() {
     buildNav();
-    $('#range').value = state.range;
-    $('#range').addEventListener('change', (e) => {
+    rangeSel.value = state.range;
+    rangeSel.addEventListener('change', (e) => {
       state.range = e.target.value;
       store.set('vista.range', state.range);
       const { page, params } = parseHash();
@@ -2019,42 +2341,70 @@
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && Date.now() - (state.routedAt || 0) > 30000 && parseHash().page.auto && !userBusy()) route({ quiet: true });
     });
+    $('#searchOpen').addEventListener('click', openSearch);
+    $('#searchClose').addEventListener('click', () => closeSearch());
+    $('#searchOverlay').addEventListener('click', (e) => { if (e.target === e.currentTarget) closeSearch(); });
+    $('#search').addEventListener('input', () => { state.searchPick = 0; drawSearch(); });
     $('#search').addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return;
-      const q = e.target.value.trim();
-      location.hash = hashFor('logs', { q, range: state.range === '1h' ? '24h' : state.range });
+      const n = (state.searchItems || []).length;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!n) return;
+        state.searchPick = (state.searchPick + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+        drawSearch();
+        const el = $(`#sr-${state.searchPick}`);
+        if (el) el.scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        pickSearch(state.searchPick || 0);
+      }
+    });
+    $('#menuBtn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      const open = !$('#sidebar').classList.contains('open');
+      $('#sidebar').classList.toggle('open', open);
+      $('#menuBtn').setAttribute('aria-expanded', String(open));
+      if (open) $('#nav a').focus();
+    });
+    document.addEventListener('click', (e) => {
+      if ($('#sidebar').classList.contains('open') && !$('#sidebar').contains(e.target)) closeMenu();
     });
     $('#drawerClose').addEventListener('click', () => closeDrawer());
     $('#drawerBackdrop').addEventListener('click', (e) => { if (e.target === e.currentTarget) closeDrawer(); });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') closeDrawer();
-      if (e.key === 'Tab' && !$('#drawerBackdrop').hidden) trapFocus(e);
-      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.target.matches('input, select, textarea')) {
+      if (e.key === 'Escape') {
+        if (!$('#searchOverlay').hidden) closeSearch();
+        else if ($('#sidebar').classList.contains('open')) { closeMenu(); $('#menuBtn').focus(); } else closeDrawer();
+      }
+      if (e.key === 'Tab') {
+        if (!$('#searchOverlay').hidden) trapFocus(e, $('#searchOverlay .modal'));
+        else if (!$('#drawerBackdrop').hidden) trapFocus(e, $('#drawerBackdrop .drawer'));
+      }
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.target.matches('input, select, textarea') && $('#searchOverlay').hidden) {
         e.preventDefault();
-        $('#search').focus();
+        openSearch();
       }
     });
     window.addEventListener('hashchange', () => route());
     setInterval(() => {
-      if (document.visibilityState !== 'visible' || !$('#drawerBackdrop').hidden || userBusy()) return;
+      if (document.visibilityState !== 'visible' || !$('#drawerBackdrop').hidden || !$('#searchOverlay').hidden || userBusy()) return;
       if (reloadIfIdle()) return; // Vista was updated: load the new page instead of refreshing the old one
       if ($('#refresh').classList.contains('busy')) return; // the last refresh is still loading
       if (parseHash().page.auto) route({ quiet: true });
     }, 30000);
     fetch('/healthz').then((r) => r.json()).then((b) => { $('#version').textContent = `Version ${b.version}`; }).catch(() => {});
     route();
-    // Pages that don't read the Overview still keep the problem count current.
+    // Pages that don't read the Overview still keep the problem count, Spark's state and the sources' status current.
     const countOnly = () => { if (!USES_OVERVIEW.has(parseHash().page.id) && document.visibilityState === 'visible') loadOverview({ countOnly: true }).catch(() => {}); };
     countOnly();
     setInterval(countOnly, 60000);
   }
-  // trapFocus keeps Tab inside the open drawer, which is modal.
-  function trapFocus(e) {
-    const drawer = $('#drawerBackdrop .drawer');
-    const items = [...drawer.querySelectorAll('a[href], button:not([disabled]), input, select, textarea, [tabindex="0"]')].filter((x) => x.offsetParent !== null);
+  // trapFocus keeps Tab inside an open dialog, which is modal.
+  function trapFocus(e, box) {
+    const items = [...box.querySelectorAll('a[href], button:not([disabled]), input, select, textarea, [tabindex="0"]')].filter((x) => x.offsetParent !== null && x.tabIndex !== -1);
     if (!items.length) return;
     const first = items[0], last = items[items.length - 1];
-    if (!drawer.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+    if (!box.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
     else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   }
@@ -2068,9 +2418,9 @@
   }
   // The helpers other scripts build their pages with.
   window.VistaUI = Object.freeze({
-    h, s, add, put, icon, iconFor, api, badge, kv, section, panelHead, heading, tile, lineChart, sparkArea, niceMax, segments,
-    sortRows, sortHeader, hashFor, parseHash, setUpdated, openProject, registerPage, plural, ago, fmtTime, fmtFull, fmtCount,
-    fmtBytes, fmtSeconds, fmtDuration, fmtPct, isNum, COLORS, LABEL, state, store,
+    h, s, add, put, icon, iconFor, api, soft, badge, kv, section, panelHead, heading, tile, banner, segment, paged, lineChart, sparkArea, niceMax, segments,
+    sortRows, sortHeader, hashFor, parseHash, setUpdated, setCrumb, openProject, registerPage, plural, ago, fmtTime, fmtFull, fmtCount,
+    fmtBytes, fmtSeconds, fmtDuration, fmtPct, isNum, COLORS, SERIES, STATUS, LABEL, state, store, trafficCard, monitoringBadge,
   });
   // Deferred scripts run before DOMContentLoaded, so every page is registered by then.
   document.addEventListener('DOMContentLoaded', start);
