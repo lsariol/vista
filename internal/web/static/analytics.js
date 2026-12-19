@@ -879,7 +879,8 @@
         : h('div', { class: 'error-box' }, `Coarse client details couldn't be read: ${tr.err.message}`),
       h('article', { class: 'card panel' }, panelHead('◇', 'Visitors active in the range', h('span', { class: 'muted' }, `${who} · most recent first`)),
         list.empty ? h('div', { class: 'empty' }, 'No visitor was active in this range.') : list.box,
-        h('p', { class: 'note' }, 'Sessions, page views and events count only the range; first and last seen span the visitor\'s whole 90-day window. Open a visitor for their addresses and journeys.')),
+        h('p', { class: 'note' }, 'Every visitor seen is listed, with or without a page view, so the list can be longer than the visitor count above. ',
+          'Sessions, page views and events count only the range; first and last seen span the visitor\'s whole 90-day window. Open a visitor for their addresses and journeys.')),
     ];
   }
 
