@@ -25,7 +25,7 @@ Vista collects and judges nothing itself: it shows what other services report. I
 
 ## Requirements
 
-- Go 1.27.4
+- Go 1.27.5
 - Docker, to run the test stage or the container
 
 ## Getting started
