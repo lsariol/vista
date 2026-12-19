@@ -34,6 +34,7 @@ var (
 	tidePage   = []string{"limit", "cursor"}
 )
 
+// join puts parameter lists together.
 func join(groups ...[]string) []string {
 	var out []string
 	for _, g := range groups {

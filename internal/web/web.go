@@ -65,8 +65,7 @@ func New(src *source.Set, log *slog.Logger, version string) http.Handler {
 	return securityHeaders(page.build, mux)
 }
 
-// assets is the page and its files. The files are served under their build, a hash of every file,
-// so a deploy gives them new addresses: no browser or cache in between keeps running old ones.
+// assets is the page and its files, served under their build, a hash that gives each deploy new addresses.
 type assets struct {
 	build string
 	index []byte // index.html with the build filled in
@@ -133,8 +132,7 @@ func (a *assets) route(mux *http.ServeMux) {
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-// securityHeaders sets the content security policy and the other safety headers, and the build,
-// which tells an open page that Vista was updated under it.
+// securityHeaders sets the safety headers and the build, which tells an open page Vista was updated.
 func securityHeaders(build string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()

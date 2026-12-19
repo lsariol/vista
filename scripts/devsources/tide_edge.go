@@ -78,6 +78,7 @@ func catalogAgent(id string) *tAgent {
 	return nil
 }
 
+// agentJSON is an agent as the catalog lists it.
 func agentJSON(a tAgent) map[string]any {
 	return map[string]any{"id": a.id, "name": a.name, "operator": nullable(a.operator), "category": a.category, "purpose": a.purpose, "ai": a.ai, "verifiable": a.verifiable}
 }
@@ -113,6 +114,7 @@ func aiReferrals(f tFilter) []map[string]any {
 	return out
 }
 
+// tCatalogAnswer answers /v1/catalog.
 func tCatalogAnswer(r *http.Request, f tFilter) (any, error) {
 	now := time.Now().UTC()
 	var agents, services, cats, lists []map[string]any
@@ -219,6 +221,7 @@ func agentRest(f tFilter) (paths, statuses, projects []map[string]any, trend []m
 	return orEmpty(paths), named(st), named(pr), trend
 }
 
+// statusClass is a status code's class, such as 4xx.
 func statusClass(s int) string {
 	if s < 100 || s > 599 {
 		return "unknown"
@@ -226,6 +229,7 @@ func statusClass(s int) string {
 	return string(rune('0'+s/100)) + "xx"
 }
 
+// tAgentList answers /v1/agents.
 func tAgentList(r *http.Request, f tFilter) (any, error) {
 	g := f
 	g.traffic = "automated"
@@ -278,6 +282,7 @@ func tAgentList(r *http.Request, f tFilter) (any, error) {
 		"projects": projects, "top_paths": paths, "response_bytes": map[string]any{"origin_observed": bytes, "origin_samples": auto}, "trend": trend, "edge": edgeFull(g)}, nil
 }
 
+// tAgentDetail answers /v1/agents/{id}.
 func tAgentDetail(r *http.Request, f tFilter) (any, error) {
 	a := catalogAgent(r.PathValue("id"))
 	if a == nil {
@@ -315,9 +320,13 @@ var tEdgeHosts = []tHost{
 func edgeDetailedFrom(now time.Time) time.Time {
 	return now.Add(-10 * 24 * time.Hour).Truncate(time.Hour)
 }
+
+// edgeHistoricalFrom is where the imported edge history begins.
 func edgeHistoricalFrom(now time.Time) time.Time {
 	return now.Add(-60 * 24 * time.Hour).Truncate(time.Hour)
 }
+
+// sonarGap is a six-hour hole in the imported history.
 func sonarGap(now time.Time) (time.Time, time.Time) {
 	g := now.Add(-30 * 24 * time.Hour).Truncate(time.Hour)
 	return g, g.Add(6 * time.Hour)
@@ -331,6 +340,7 @@ type edgeVals struct {
 	hours, histHours                              int
 }
 
+// add adds o's counts.
 func (v *edgeVals) add(o edgeVals) {
 	v.included += o.included
 	v.excluded += o.excluded
@@ -343,6 +353,7 @@ func (v *edgeVals) add(o edgeVals) {
 	v.histHours += o.histHours
 }
 
+// requests is every edge request, imported ones included.
 func (v edgeVals) requests() int64 { return v.included + v.excluded + v.historical }
 
 // edgeCovered says whether an hour has edge figures, and whether they're imported.
@@ -499,6 +510,7 @@ func edgeFull(f tFilter) any {
 		"trend":     trend}
 }
 
+// maxTime is the later of a and b.
 func maxTime(a, b time.Time) time.Time {
 	if a.After(b) {
 		return a
@@ -506,6 +518,7 @@ func maxTime(a, b time.Time) time.Time {
 	return b
 }
 
+// minTime is the earlier of a and b.
 func minTime(a, b time.Time) time.Time {
 	if a.Before(b) {
 		return a
@@ -561,6 +574,7 @@ func bucketsOf(from, to time.Time, bucket string) []time.Time {
 	return out
 }
 
+// nextBucket is the start of the bucket after t's.
 func nextBucket(t time.Time, bucket string) time.Time {
 	switch bucket {
 	case "day":
@@ -576,6 +590,7 @@ type originAcc struct {
 	included, excluded, s2, s3, s4, s5 int64
 }
 
+// json is the origin's figures as Tide lists them.
 func (o originAcc) json() map[string]any {
 	var bytes any
 	if o.included > 0 {
@@ -590,6 +605,7 @@ func (o originAcc) json() map[string]any {
 		"bytes_observed": bytes, "bytes_samples": o.included}
 }
 
+// json is the edge's figures as Tide lists them.
 func (v edgeVals) json() map[string]any {
 	excl := []map[string]any{}
 	for _, x := range []struct {
@@ -830,6 +846,7 @@ func sumPoints(lists [][]map[string]any) []map[string]any {
 	return out
 }
 
+// contains says whether list holds v.
 func contains(list []string, v string) bool {
 	for _, x := range list {
 		if x == v {

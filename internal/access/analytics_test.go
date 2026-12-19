@@ -16,8 +16,7 @@ import (
 	"github.com/lsariol/vista/internal/web"
 )
 
-// TestVisitorDetailNeedsSignIn puts the sign-in check in front of Vista's real handler: a visitor's
-// address is served only with a valid token, and Tide isn't even asked without one.
+// TestVisitorDetailNeedsSignIn serves a visitor's address only with a valid token, and doesn't ask Tide without one.
 func TestVisitorDetailNeedsSignIn(t *testing.T) {
 	raw, err := os.ReadFile("../source/testdata/tide/v1/visitor.json")
 	if err != nil {
