@@ -1962,12 +1962,13 @@
     return h('article', { class: 'card panel grid' },
       panelHead('▥', h('span', null, `${title} `, h('span', { class: 'sub' }, `${rangeLabel(range)} · per ${errors.bucket}`)),
         h('span', { class: 'muted' }, `${fmtCount(totalErr)} errors · ${fmtCount(totalWarn)} warnings`)),
-      barChart({ start, step, err, warn }),
+      barChart({ start, step, err, warn, since: Date.now() - span }),
       h('div', { class: 'legend' }, h('span', null, h('i', { style: { background: COLORS.err } }), 'Errors'), h('span', null, h('i', { style: { background: COLORS.warn } }), 'Warnings')));
   }
 
   // barChart is two counts per bucket, stacked, at its container's width.
-  function barChart({ start, step, err, warn, height = 130, names = ['errors', 'warnings'], label = 'Error and warning lines per bucket', day = false }) {
+  // since is when the counts begin, when that's inside the first bucket: its bar holds only what came after.
+  function barChart({ start, step, err, warn, since, height = 130, names = ['errors', 'warnings'], label = 'Error and warning lines per bucket', day = false }) {
     const wrap = h('div', { class: 'chart-wrap' });
     const draw = (W) => {
       const pad = { l: 40, r: 8, t: 8, b: 20 }, H = height, n = err.length;
@@ -1981,7 +1982,9 @@
       for (let i = 0; i < n; i++) {
         const x = pad.l + i * bw + bw * 0.15, w = Math.max(1, bw * 0.7);
         const at = new Date(start + i * step);
-        const tip = `${day ? at.toLocaleDateString([], { dateStyle: 'medium' }) : fmtFull(at.toISOString())}: ${err[i]} ${names[0]}, ${warn[i]} ${names[1]}`;
+        const when = i === 0 && since > start ? `Since ${fmtFull(new Date(since).toISOString())}`
+          : day ? at.toLocaleDateString([], { dateStyle: 'medium' }) : fmtFull(at.toISOString());
+        const tip = `${when}: ${err[i]} ${names[0]}, ${warn[i]} ${names[1]}`;
         // A hit area as tall as the plot, so a small bar is easy to point at.
         svg.append(s('rect', { x: pad.l + i * bw, y: pad.t, width: bw, height: H - pad.t - pad.b, fill: 'transparent' }, s('title', null, tip)));
         if (err[i]) svg.append(s('rect', { x, y: Y(err[i]), width: w, height: Y(0) - Y(err[i]), fill: COLORS.err, rx: 1.5 }, s('title', null, tip)));
