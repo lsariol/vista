@@ -479,3 +479,21 @@ func TestOverviewReadsTrafficFromTide(t *testing.T) {
 		}
 	}
 }
+
+// TestOverviewHasTidesVersion passes on the version Tide reports in its status, for the Sources page.
+func TestOverviewHasTidesVersion(t *testing.T) {
+	h, _ := newTideHandler(t)
+	var o struct {
+		TideVersion string `json:"tide_version"`
+	}
+	rec := get(h, "/api/v1/overview?range=24h")
+	if err := json.Unmarshal(rec.Body.Bytes(), &o); err != nil || o.TideVersion != "v0.0.0" {
+		t.Errorf("tide_version %q, %v", o.TideVersion, err)
+	}
+
+	hs, _ := newTestHandler(t, true)
+	rec = get(hs, "/api/v1/overview?range=24h")
+	if strings.Contains(rec.Body.String(), `"tide_version"`) {
+		t.Error("without Tide, no version is claimed")
+	}
+}

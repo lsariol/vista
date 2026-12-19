@@ -290,7 +290,7 @@ func serveTide(addr string) {
 func tideMux() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{"status": "ok", "version": "v0.1.2-dev"})
+		writeJSON(w, map[string]any{"status": "ok", "version": "v0.1.3-dev"})
 	})
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		switch tideMode() {
@@ -1378,7 +1378,7 @@ func tStatus(r *http.Request, f tFilter) (any, error) {
 	if tideMode() == "partial" {
 		attention = append(attention, "blackbox/feed is degraded: Blackbox answered 503: its database is unavailable")
 	}
-	return map[string]any{"version": "v0.1.2-dev", "started_at": tData.start.Add(44 * 24 * time.Hour), "ingesting": true, "sources": tSourceStatus(),
+	return map[string]any{"version": "v0.1.3-dev", "started_at": tData.start.Add(44 * 24 * time.Hour), "ingesting": true, "sources": tSourceStatus(),
 		"gaps_noted_24h": map[bool]int{true: 1, false: 0}[tideMode() == "partial"], "storage": map[string]any{"database_bytes": 312 << 20, "warning_level": "none"},
 		"api":       map[string]any{"requests": 1840, "errors_5xx": 0, "throttled_429": 2, "p50_ms": 3.1, "p95_ms": 18.4, "sampled_requests": 1840},
 		"attention": attention, "counter_semantics": map[string]any{"durable": "since each source's first read; they survive restarts", "runtime": "since started_at; reset on restart"},

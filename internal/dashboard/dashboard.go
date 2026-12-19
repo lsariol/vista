@@ -281,6 +281,8 @@ type Overview struct {
 	Disk       *source.DiskUseNow     `json:"disk"`
 	Traffic    *Traffic               `json:"traffic"` // nil when Tide can't be read
 	Errors     *Errors                `json:"errors"`  // nil when Blackbox can't be read
+
+	TideVersion string `json:"tide_version,omitempty"` // Tide's own, from its last status answer
 }
 
 // Inputs are the sources' answers for one Overview; a nil pointer is a source with no answer.
@@ -312,6 +314,7 @@ type Inputs struct {
 	Traffic     *source.TideEnvelope[source.TideHosts] // every host's traffic over HostsRange(Range)
 	ErrorCounts *source.ErrorCounts
 	ErrorGroups *source.ErrorGroups
+	TideVersion string // from Tide's last /v1/status answer
 }
 
 // BuildOverview assembles the Overview.
@@ -417,6 +420,7 @@ func BuildOverview(in Inputs) Overview {
 		o.Disk = in.Disk.Now
 	}
 	o.Errors = buildErrors(in.ErrorCounts, in.ErrorGroups)
+	o.TideVersion = in.TideVersion
 	if in.ErrorsKnown {
 		o.RecentErrors = in.RecentErrors
 		if o.RecentErrors == nil {
