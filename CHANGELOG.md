@@ -1,5 +1,38 @@
 # Changelog
 
+## v0.5.0 (2026-12-18)
+
+A redesign of every page around what needs attention, and the corrections Tide v0.1.3 makes to its analytics.
+
+### Added
+
+- A sidebar groups the pages into Operations (Overview, Projects, Spark, Activity, Incidents) and Investigation (Analytics, Logs, Sources), with Spark's state at its top. The top bar shows where you are, whether every source is answering, and a search that finds pages, Analytics views, projects and text in the logs.
+- The Overview opens with one line on Spark's health, then six figures, the host's resources over the range, the containers using the most CPU, memory or network, the latest events, what needs attention and the most repeated errors. The containers table shows problems and the busiest first, eight at a time.
+- A project's panel has tabs for its overview, resources, deployments, logs and traffic, each loaded when it's opened.
+- Activity counts deploys, health changes, error lines and log gaps, and filters its timeline by kind as well as project, a page at a time.
+- Incidents says which projects are down or degraded now, charts the projects in trouble each day over 90 days, ranks the most affected, and filters the history by project and state.
+- Logs shows the error and warning counts, open streams and storage above the explorer, with the level as a single control and a link that clears the filters.
+- Sources describes what each source gives Vista, its version and how fresh it is.
+- Analytics › Traffic shows the audience figures or every site's operational traffic, and the audience figures at the edge and the origin together or either alone.
+- With Tide v0.1.3: unverified agents on the Analytics overview from Tide's own count, sessions and requests marked as undeclared automation (probed for files, or too fast for a person), a project whose request lines carry no client information shown with its browser figures unknown, a site that writes no lines Tide can count shown as not instrumented, and what Tide's storage forecast rests on.
+
+### Fixed
+
+- The previous period, when Tide has no figures for it, reads "not measured then" instead of "no prior period".
+- A source's last error in Collection is shown as current only while it's failing, or failed after its last success.
+- Cloudflare's sources are named by their label, such as the zone's name, instead of their ID.
+- Acquisition counts sessions: other sites, Spark's own sites and direct or unknown add up to the sessions started. Audience lists say a visitor can count in more than one row.
+- A project whose containers aren't running shows its memory as not measured, not as zero.
+- The error chart keeps the hour the range starts in, and a chart built before its page was shown is drawn once it appears.
+
+### Changed
+
+- Every page follows one layout: a heading with its controls, figures, then panels. States are shown as labelled badges, and problems, partial data and missing sources as banners.
+- Chart colors were chosen so every chart's series stay distinct for color-blind readers, and each Analytics measure keeps its color on every chart.
+- The server's load, disk, network and database cards moved from the Overview to the Spark page. The table of traffic per site moved to Analytics › Traffic, with a summary on the Spark page.
+- Analytics' range and project menus sit beside its heading, with the views as tabs below it.
+- The Analytics overview no longer reads Tide's agents a second time for the unverified count.
+
 ## v0.4.1 (2026-12-18)
 
 Vista no longer runs outdated scripts after an update, and says more plainly what each figure is: a reading now or over the range, at Cloudflare's edge or at the origin, unknown or zero.

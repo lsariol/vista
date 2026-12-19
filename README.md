@@ -5,7 +5,7 @@ Vista is a private, read-only dashboard for Spark, the server Mobasity's project
 ## Features
 
 - See what needs attention first, in a banner and the browser tab's title: projects that are down or degraded, the server's own conditions such as a filling disk, failed deploys, projects whose deploys keep failing, log gaps and sources that stopped answering.
-- Follow Spark apart from the projects: its state and conditions, CPU, memory, swap, load, disk and network over time, sparkdb's connections and database sizes, disk use per project, every site's traffic at Cloudflare's edge and at the origin with its trend, log volume per service, and the state of the services every project relies on.
+- Follow Spark apart from the projects: its state and conditions, CPU, memory, swap, load, disk and network over time, sparkdb's connections and database sizes, disk use per project, a summary of every site's traffic at Cloudflare's edge and at the origin, log volume per service, and the state of the services every project relies on.
 - See every container with its state, health, restarts, CPU, memory against its limit, and network and disk traffic.
 - Open any project in a panel with its own address, starting with what's wrong: failing checks, stopped or unhealthy containers, failing deploys and error lines.
 - Sort and filter projects by state, how long they've been in it, version, last deploy, response time, uptime and errors.
@@ -13,9 +13,9 @@ Vista is a private, read-only dashboard for Spark, the server Mobasity's project
 - Read deploys, health changes and log gaps on one timeline, with error and warning counts per hour, filtered by project, and open each deploy's steps and the output of the one that failed.
 - See each project's deploy state, the version it runs and its releases.
 - See error counts per project, repeated errors grouped together, and the newest error lines.
-- Search the logs every container wrote, see warnings and errors charted over the range, open a line's fields, and read the lines around it. Press / to search from any page.
+- Search the logs every container wrote, see warnings and errors charted over the range, open a line's fields, and read the lines around it. Press / on any page to find a page, a view, a project or text in the logs.
 - Review availability, every incident in the last 30 days with when it began and ended and, for slow outside checks, where the slowest answer's time went, and the days each project was down or degraded.
-- Follow visitors across the projects in the Analytics pages: requests by client (browsers, automated agents, other and unknown), and browser page views, visitors and sessions over time with the previous period for comparison, each session's path through the pages and its events in order, where visitors came from, including AI products, and how they move between projects, events and sign-in decisions with filters, and how complete and fresh the collected data is. Each project's panel shows its visitors for the chosen range.
+- Follow visitors across the projects in the Analytics pages: requests by client (browsers, automated agents, other and unknown), and browser page views, visitors and sessions over time with the previous period for comparison, each session's path through the pages and its events in order, where visitors came from, including AI products, and how they move between projects, events and sign-in decisions with filters, and how complete and fresh the collected data is. Traffic shows the audience figures, or every site's operational traffic at the edge and at the origin with its trend. Each project's panel shows its visitors for the chosen range.
 - See automated traffic by agent, category and operator, such as AI crawlers, search engines and assistants, with whether each agent's requests came from its operator's published addresses, and open any agent for the paths it fetched and its recent requests.
 - Compare requests at the origin with Cloudflare's estimate at the edge, always shown apart: what each served, how requests were classified, and what was left out of the audience figures.
 - Open any visitor from a list or session to see the addresses they were seen from, when, on which projects, and their sessions. Addresses appear only there, never in a list, chart or link.
@@ -74,7 +74,7 @@ Everything is read from the environment.
 | `VISTA_TIDE_URL` | | Tide's API, such as `http://tide:4040` |
 | `VISTA_TIDE_TOKEN` | | Vista's bearer token for Tide, with the `analytics:read`, `visitor:detail` and `status:read` scopes |
 
-A source without its address and token is shown as not connected; Vista still starts. Vista reads Tide's schema version 2, which Tide v0.1.2 and later serve.
+A source without its address and token is shown as not connected; Vista still starts. Vista reads Tide's schema version 2, which Tide v0.1.2 and later serve. With Tide v0.1.3 or later it also shows unverified agents on the Analytics overview, undeclared automation, what each site's request lines let Tide count, and what Tide's storage forecast rests on.
 
 ### Signing in
 
@@ -109,7 +109,7 @@ The pages read Tide through Vista's own read-only API. Each route takes the same
 
 `from` and `to` are RFC 3339 times at most 366 days apart; `bucket=hour` covers at most 31 days. `traffic` is `browser`, `automated`, `other` or `unknown`; `agent` is an agent ID from the catalog; `category` is a category ID or `ai`; `verification` is `verified`, `failed` or `unverified`. Errors are `{"error": "...", "code": "..."}`: `400` for a parameter Vista refuses, `404` when Tide has no such project, visitor or session, `503` with code `not_connected` when Tide isn't set up, `503` with `Retry-After` when Tide is busy or unavailable, and `502` when it can't be reached. A session's ID can change when a late event arrives: the page then looks for the visitor's session that covers the same time.
 
-The Analytics pages read `hosts` to tell a project Tide has never read a request line for, whose origin figures are unknown rather than zero. Traffic per site on the Spark page doesn't go through this API: Vista reads Tide's `/v1/hosts` itself, one request for every host, kept for five minutes per range, and puts it in `GET /api/v1/overview`. It counts every request, including those the audience figures leave out, such as monitors, and it marks hours imported from earlier history.
+The Analytics pages read `hosts` to tell a project Tide has never read a request line for, whose origin figures are unknown rather than zero. Operational traffic per site, under Analytics › Traffic and summarized on the Spark page, doesn't go through this API: Vista reads Tide's `/v1/hosts` itself, one request for every host, kept for five minutes per range, and puts it in `GET /api/v1/overview`. It counts every request, including those the audience figures leave out, such as monitors, and it marks hours imported from earlier history.
 
 ## Development
 
