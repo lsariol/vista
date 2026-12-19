@@ -185,7 +185,6 @@
   }
 
   // ---------- API ----------
-  // ---------- API ----------
 
   // api reads Vista's JSON API, throwing its error message on failure.
   async function api(path, { signal } = {}) {
