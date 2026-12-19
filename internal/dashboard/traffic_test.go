@@ -9,6 +9,7 @@ import (
 	"github.com/lsariol/vista/internal/source"
 )
 
+// ptr is a pointer to v.
 func ptr[T any](v T) *T { return &v }
 
 // hostsFixture is Tide's own example answer for /v1/hosts.

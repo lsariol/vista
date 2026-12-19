@@ -31,6 +31,7 @@ type TideError struct {
 	Message string // safe to show
 }
 
+// Error is Tide's message.
 func (e *TideError) Error() string { return e.Message }
 
 // tideSlots bounds Vista's calls to Tide at once, below Tide's own limit of 8.
@@ -165,6 +166,7 @@ func tideError(status int, body io.Reader) *TideError {
 	return &TideError{Status: status, Code: code, Message: msg}
 }
 
+// orDefault is v, or def when v is empty.
 func orDefault(v, def string) string {
 	if v == "" {
 		return def
@@ -226,8 +228,7 @@ func (s *Set) TideProbe(ctx context.Context) (TideHealth, error) {
 // hidden replaces an address found in a custom event's attributes.
 const hidden = "[address hidden]"
 
-// hideAddresses blanks anything shaped like an IP address in events' free-form attributes.
-// Tide keeps addresses out of them; this keeps a mistake there out of Vista's lists.
+// hideAddresses blanks anything shaped like an IP address in events' free-form attributes, in case Tide slips.
 func hideAddresses(data any) {
 	switch d := data.(type) {
 	case *TideList[TideEvent]:

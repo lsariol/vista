@@ -16,11 +16,9 @@ import (
 	"time"
 )
 
-// The Tide stand-in: made-up visitors, sessions, events, agents and edge estimates in the shape of Tide's API,
-// schema version 2 (Tide v0.1.2). DEVSOURCES_TIDE picks how it behaves: ok (the default), partial (a gap and a
-// failing source), cloudflare (Cloudflare's Access and security sources on), noedge (the edge source off),
-// down (every /v1 answer is 503) or hold (503 on_hold).
+// The Tide stand-in serves made-up data as Tide v0.1.3 does; DEVSOURCES_TIDE: ok, partial, cloudflare, noedge, down or hold.
 
+// tProject is one project the stand-in counts.
 type tProject struct {
 	id, name string
 	aliases  []string // compose project names
@@ -50,6 +48,7 @@ var tLogged = func() []tProject {
 	return out
 }()
 
+// tVisitor is one made-up visitor.
 type tVisitor struct {
 	id, label, ip        string
 	browser, os, country string
@@ -60,6 +59,7 @@ type tVisitor struct {
 	first, last          time.Time
 }
 
+// tEvent is one made-up request or event.
 type tEvent struct {
 	id                                string
 	t                                 time.Time
@@ -75,6 +75,7 @@ type tEvent struct {
 	attrs                             map[string]any
 }
 
+// tSession is one made-up session.
 type tSession struct {
 	id         string
 	visitor    int
@@ -101,11 +102,13 @@ func tideMode() string {
 	return "ok"
 }
 
+// hexID is a stable opaque ID made from parts.
 func hexID(parts ...any) string {
 	sum := sha256.Sum256([]byte(fmt.Sprint(parts...)))
 	return hex.EncodeToString(sum[:16])
 }
 
+// labelOf is a visitor's label from its ID.
 func labelOf(id string) string { return "Visitor #" + strings.ToUpper(id[:4]) + "…" }
 
 // tBots are the automated and unclassified clients, each one address.
@@ -318,6 +321,7 @@ func tideMux() http.Handler {
 	return mux
 }
 
+// tFilter is a request's range and filters.
 type tFilter struct {
 	from, to                               time.Time
 	project, visitor                       string
@@ -330,11 +334,13 @@ type tFilter struct {
 	ranged                                 bool
 }
 
+// tErr is an error answer in Tide's shape.
 type tErr struct {
 	status        int
 	code, message string
 }
 
+// Error is the answer's message.
 func (e *tErr) Error() string { return e.message }
 
 // tWrap checks the token and range, and writes Tide's envelope.
@@ -460,12 +466,14 @@ func tWrap(path string, fn func(*http.Request, tFilter) (any, error)) http.Handl
 	}
 }
 
+// writeJSONBody writes v as JSON, logging a failure.
 func writeJSONBody(w http.ResponseWriter, v any) {
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		log.Printf("devsources: answer not written: %v", err)
 	}
 }
 
+// resolveProject finds a project by its ID or an alias.
 func resolveProject(v string) *tProject {
 	for i, p := range tProjects {
 		if p.id == v {
@@ -581,8 +589,10 @@ func (f tFilter) in(e tEvent) bool {
 		(f.category == "" || cat == f.category || (f.category == "ai" && a != nil && a.ai))
 }
 
+// ptr is a pointer to v.
 func ptr[T any](v T) *T { return &v }
 
+// nullable is s, or null when it's empty.
 func nullable(s string) any {
 	if s == "" {
 		return nil
@@ -658,6 +668,7 @@ func tCount(f tFilter) (c tCounts, visitors map[int]bool, sessions int64) {
 	return
 }
 
+// change is a value with the previous period's and the ratio between them.
 func change(cur int64, prev *int64) map[string]any {
 	m := map[string]any{"current": cur, "previous": nil, "change_ratio": nil}
 	if prev != nil {
@@ -669,6 +680,7 @@ func change(cur int64, prev *int64) map[string]any {
 	return m
 }
 
+// bucketStep is a bucket's length.
 func bucketStep(b string) time.Duration {
 	switch b {
 	case "hour":
@@ -700,6 +712,7 @@ func tBuckets(f tFilter) []map[string]any {
 	return out
 }
 
+// tProjectStats is one project's figures over the filter's range.
 func tProjectStats(p tProject, f tFilter) map[string]any {
 	g := f
 	g.project = p.id
@@ -737,6 +750,7 @@ func sessionMetrics(f tFilter) (pps, single, median any) {
 	return float64(pages) / n, float64(singles) / n, float64(durs[len(durs)/2])
 }
 
+// tOverview answers /v1/overview.
 func tOverview(r *http.Request, f tFilter) (any, error) {
 	c, v, s := tCount(f)
 	var prevReq, prevPV, prevS, prevAuto *int64
@@ -810,12 +824,14 @@ func tOverview(r *http.Request, f tFilter) (any, error) {
 	}, nil
 }
 
+// hostOf is a URL's host.
 func hostOf(u string) string {
 	u = strings.TrimPrefix(strings.TrimPrefix(u, "https://"), "http://")
 	h, _, _ := strings.Cut(u, "/")
 	return h
 }
 
+// isOwnHost says whether a host belongs to a counted project.
 func isOwnHost(h string) bool {
 	for _, p := range tProjects {
 		for _, x := range p.hosts {
@@ -827,6 +843,7 @@ func isOwnHost(h string) bool {
 	return false
 }
 
+// named is counts as a list of names and counts.
 func named(m map[string]int64) []map[string]any {
 	out := []map[string]any{}
 	for k, v := range m {
@@ -841,6 +858,7 @@ func named(m map[string]int64) []map[string]any {
 	return out
 }
 
+// tTraffic answers /v1/traffic.
 func tTraffic(r *http.Request, f tFilter) (any, error) {
 	methods, statuses, browsers, systems, countries := map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
 	basis := map[string]int64{"user_agent": 0, "historical": 0, "not_logged": 0, "none": 0}
@@ -920,6 +938,7 @@ func basisOf(e tEvent) string {
 	return "user_agent"
 }
 
+// orUnknown is s, or "unknown" when it's empty.
 func orUnknown(s string) string {
 	if s == "" {
 		return "unknown"
@@ -927,6 +946,7 @@ func orUnknown(s string) string {
 	return s
 }
 
+// orEmpty is v, or an empty list instead of null.
 func orEmpty(v []map[string]any) []map[string]any {
 	if v == nil {
 		return []map[string]any{}
@@ -934,6 +954,7 @@ func orEmpty(v []map[string]any) []map[string]any {
 	return v
 }
 
+// projectJSON is a project as Tide lists it.
 func projectJSON(p tProject) map[string]any {
 	return map[string]any{"id": p.id, "name": p.name, "origin": "config", "aliases": orStrings(p.aliases), "hosts": p.hosts,
 		"services": []string{"site"}, "created_at": tData.start, "instrumentation": instrumentation(p)}
@@ -949,6 +970,7 @@ func instrumentation(p tProject) map[string]any {
 	return map[string]any{"state": "none", "requests_from": nil, "classified_from": nil}
 }
 
+// orStrings is v, or an empty list instead of null.
 func orStrings(v []string) []string {
 	if v == nil {
 		return []string{}
@@ -956,6 +978,7 @@ func orStrings(v []string) []string {
 	return v
 }
 
+// tProjectList answers /v1/projects.
 func tProjectList(r *http.Request, f tFilter) (any, error) {
 	out := []map[string]any{}
 	for _, p := range tProjects {
@@ -964,6 +987,7 @@ func tProjectList(r *http.Request, f tFilter) (any, error) {
 	return out, nil
 }
 
+// tProjectDetail answers /v1/projects/{id}.
 func tProjectDetail(r *http.Request, f tFilter) (any, error) {
 	p := resolveProject(r.PathValue("id"))
 	if p == nil {
@@ -981,6 +1005,7 @@ func tProjectDetail(r *http.Request, f tFilter) (any, error) {
 	return map[string]any{"project": projectJSON(*p), "stats": tProjectStats(*p, f), "traffic": tr, "custom_events": named(events)}, nil
 }
 
+// visitorJSON is a visitor as Tide lists it, with counts over the filter's range.
 func visitorJSON(vi int, f *tFilter) map[string]any {
 	v := tData.visitors[vi]
 	var events, pv, sessions int64
@@ -1029,6 +1054,7 @@ func page[T any](all []T, f tFilter) map[string]any {
 	return map[string]any{"items": items, "next_cursor": next}
 }
 
+// tVisitorList answers /v1/visitors.
 func tVisitorList(r *http.Request, f tFilter) (any, error) {
 	active := map[int]time.Time{}
 	for _, e := range tData.events {
@@ -1048,6 +1074,7 @@ func tVisitorList(r *http.Request, f tFilter) (any, error) {
 	return page(out, f), nil
 }
 
+// sessionJSON is a session as Tide lists it.
 func sessionJSON(s tSession) map[string]any {
 	v := tData.visitors[s.visitor]
 	var events, pv int64
@@ -1084,6 +1111,7 @@ func sessionJSON(s tSession) map[string]any {
 		"projects": pl, "traffic_class": v.class, "agent": nullable(v.agent), "automation": nil}
 }
 
+// tVisitorDetail answers /v1/visitors/{id}.
 func tVisitorDetail(r *http.Request, f tFilter) (any, error) {
 	id := r.PathValue("id")
 	for vi, v := range tData.visitors {
@@ -1105,6 +1133,7 @@ func tVisitorDetail(r *http.Request, f tFilter) (any, error) {
 	return nil, &tErr{404, "not_found", "nothing has that ID"}
 }
 
+// tSessionList answers /v1/sessions.
 func tSessionList(r *http.Request, f tFilter) (any, error) {
 	var out []map[string]any
 	for _, s := range tData.sessions {
@@ -1129,6 +1158,7 @@ func tSessionList(r *http.Request, f tFilter) (any, error) {
 	return page(out, f), nil
 }
 
+// eventJSON is an event as Tide lists it.
 func eventJSON(e tEvent) map[string]any {
 	var vid, vlabel any
 	client := map[string]any{"traffic_class": "unknown", "basis": basisOf(e), "browser": nil, "os": nil, "agent": nil, "agent_category": nil,
@@ -1175,6 +1205,7 @@ func eventJSON(e tEvent) map[string]any {
 		"refs": []map[string]any{{"source": "blackbox", "blackbox_id": e.bbID, "blackbox_epoch": "00000000-0000-4000-8000-000000000001", "likely_retained": retained}}}
 }
 
+// tSessionDetail answers /v1/sessions/{id}.
 func tSessionDetail(r *http.Request, f tFilter) (any, error) {
 	id := r.PathValue("id")
 	for _, s := range tData.sessions {
@@ -1204,6 +1235,7 @@ func tSessionDetail(r *http.Request, f tFilter) (any, error) {
 	return nil, &tErr{404, "not_found", "nothing has that ID"}
 }
 
+// tEventList answers /v1/events.
 func tEventList(r *http.Request, f tFilter) (any, error) {
 	var out []map[string]any
 	for i := range tData.events {
@@ -1233,6 +1265,7 @@ func browserSessions(f tFilter) []tSession {
 	return out
 }
 
+// tReferrals answers /v1/referrals.
 func tReferrals(r *http.Request, f tFilter) (any, error) {
 	ext, internal, landing := map[string]int64{}, map[string]int64{}, map[string]map[string]any{}
 	direct := int64(0)
@@ -1261,6 +1294,7 @@ func tReferrals(r *http.Request, f tFilter) (any, error) {
 		"direct_or_unknown_sessions": direct, "landing_pages": orEmpty(ll)}, nil
 }
 
+// tTransitions answers /v1/transitions.
 func tTransitions(r *http.Request, f tFilter) (any, error) {
 	flows := map[string]map[string]any{}
 	both := map[[2]string]map[int]bool{}
@@ -1306,6 +1340,7 @@ func tTransitions(r *http.Request, f tFilter) (any, error) {
 	return map[string]any{"flows": orEmpty(fl), "visitor_overlap": orEmpty(ov)}, nil
 }
 
+// tSecurity answers /v1/security.
 func tSecurity(r *http.Request, f tFilter) (any, error) {
 	if tideMode() != "cloudflare" {
 		return map[string]any{"auth_decisions": []any{}, "security_actions": []any{}, "events_with_visitor": 0, "events_without_visitor": 0, "recent": []any{}}, nil
@@ -1373,6 +1408,7 @@ func tSourceStatus() []map[string]any {
 	return out
 }
 
+// tStatus answers /v1/status.
 func tStatus(r *http.Request, f tFilter) (any, error) {
 	attention := []string{}
 	if tideMode() == "partial" {
@@ -1385,8 +1421,10 @@ func tStatus(r *http.Request, f tFilter) (any, error) {
 	}, nil
 }
 
+// tSources answers /v1/sources.
 func tSources(r *http.Request, f tFilter) (any, error) { return tSourceStatus(), nil }
 
+// tStorage answers /v1/storage.
 func tStorage(r *http.Request, f tFilter) (any, error) {
 	var samples []map[string]any
 	day := time.Now().UTC().Truncate(24 * time.Hour)

@@ -25,6 +25,7 @@ type fixture struct {
 	Body   json.RawMessage `json:"body"`
 }
 
+// readFixture reads one of Tide's golden answers.
 func readFixture(t *testing.T, name string) fixture {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(tideFixtures, name+".json"))
@@ -38,8 +39,7 @@ func readFixture(t *testing.T, name string) fixture {
 	return f
 }
 
-// strictRoundTrip decodes body into a new T refusing unknown fields, then checks re-encoding gives the same JSON.
-// Keys in drop are removed from data on both sides before comparing.
+// strictRoundTrip decodes body into T, refusing unknown fields, and checks re-encoding matches, keys in drop aside.
 func strictRoundTrip[T any](t *testing.T, name string, body []byte, drop ...string) T {
 	t.Helper()
 	var v T
@@ -66,8 +66,7 @@ func strictRoundTrip[T any](t *testing.T, name string, body []byte, drop ...stri
 	return v
 }
 
-// withoutAPIStats drops data.api: Tide's golden files normalize it under other names than the wire's
-// (rate_limited for throttled_429); TestTideSchemaProperties checks it against the OpenAPI document instead.
+// withoutAPIStats drops data.api, which the golden files name differently; TestTideSchemaProperties checks it.
 func withoutAPIStats(t *testing.T, body []byte) []byte {
 	var m map[string]any
 	if err := json.Unmarshal(body, &m); err != nil {
@@ -135,6 +134,7 @@ func TestTideFixtures(t *testing.T) {
 	}
 }
 
+// rt round-trips b strictly as T.
 func rt[T any](t *testing.T, name string, b []byte) { strictRoundTrip[T](t, name, b) }
 
 // TestTideSchemaProperties compares each of Vista's types with Tide's OpenAPI component of the same shape.
@@ -186,6 +186,7 @@ func TestTideSchemaProperties(t *testing.T) {
 	}
 }
 
+// openAPIDoc is the part of Tide's OpenAPI document the tests read.
 type openAPIDoc struct {
 	Paths      map[string]map[string]openAPIOp `json:"paths"`
 	Components struct {
@@ -195,6 +196,7 @@ type openAPIDoc struct {
 	} `json:"components"`
 }
 
+// openAPIOp is one operation's parameters.
 type openAPIOp struct {
 	Parameters []struct {
 		Name string `json:"name"`
@@ -202,6 +204,7 @@ type openAPIOp struct {
 	} `json:"parameters"`
 }
 
+// openAPI reads Tide's OpenAPI document.
 func openAPI(t *testing.T) openAPIDoc {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(tideFixtures, "openapi.json"))
@@ -309,6 +312,7 @@ func TestTideGet(t *testing.T) {
 	}
 }
 
+// asTideError says whether err is a *TideError, and sets te to it.
 func asTideError(err error, te **TideError) bool {
 	e, ok := err.(*TideError)
 	*te = e

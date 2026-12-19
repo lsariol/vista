@@ -6,8 +6,7 @@ import (
 	"github.com/lsariol/vista/internal/source"
 )
 
-// Traffic is every hostname's operational traffic, from Tide: every request at the edge and at the origin,
-// excluded ones included. Edge and origin count different things and are never added together.
+// Traffic is every hostname's requests at the edge and the origin, from Tide; the two are never added.
 type Traffic struct {
 	Range        string                  `json:"range"` // the page range it covers, a day at least
 	From         time.Time               `json:"from"`
@@ -20,8 +19,7 @@ type Traffic struct {
 	Hosts        []TrafficHost           `json:"hosts"`
 }
 
-// TrafficHost is one hostname. Project is the Vista project it belongs to; TideProject is Tide's,
-// set even when no Vista project matches.
+// TrafficHost is one hostname, with its Vista project and Tide's, which is set even when no Vista project matches.
 type TrafficHost struct {
 	Host        string                 `json:"host"`
 	Project     *string                `json:"project"`
@@ -89,8 +87,7 @@ func buildTraffic(r string, env *source.TideEnvelope[source.TideHosts], projects
 	return t
 }
 
-// alignTrend puts a host's points on every bucket: Tide lists only buckets with traffic, so a missing
-// bucket is zero where its source covers it and unknown (nil) where it doesn't.
+// alignTrend puts a host's points on every bucket: a missing one is zero where covered, unknown (nil) where not.
 func alignTrend(points []source.TideHostPoint, buckets []source.TideHostBucket, covered func(source.TideHostBucket) bool,
 	value func(source.TideHostPoint) *int64) []*int64 {
 	at := make(map[time.Time]source.TideHostPoint, len(points))

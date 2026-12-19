@@ -1,6 +1,5 @@
 'use strict';
-// Vista's Analytics pages: what Tide reports about visitors, sessions, automated agents and traffic. Every value goes on the page as text.
-// A visitor's address appears only on that visitor's own page: never in a list, chart, address, storage or message.
+// Vista's Analytics pages, from Tide; values go on the page as text, and an address only on its visitor's own page.
 (() => {
   const V = window.VistaUI;
   const { h, s, put, icon, badge, kv, section, panelHead, heading, plural, ago, fmtTime, fmtFull, fmtCount, fmtBytes,
@@ -86,8 +85,9 @@
   const num = (v, why = 'Unknown') => (isNum(v) ? fmtCount(v) : h('span', { class: 'muted', title: why }, '—'));
   // pageText is a page as host and path.
   const pageText = (p) => (p && (p.host || p.path) ? `${p.host || ''}${p.path || ''}` : 'unknown page');
-  // projectName is a project's name from its ID, when Tide listed it.
+  // names maps Tide's project IDs to their names.
   const names = new Map();
+  // projectName is a project's name from its ID, when Tide listed it.
   const projectName = (id) => (id ? names.get(id) || id : 'no project');
   // projectLink links a project's Analytics page.
   const projectLink = (params, id) => (id ? h('a', { href: link(`projects/${encodeURIComponent(id)}`, params) }, projectName(id)) : h('span', { class: 'muted' }, 'no project'));
@@ -118,6 +118,7 @@
     unknown: ['unknown', 'never answered'], disabled: ['not_connected', 'off'] };
   const SOURCE_NAME = { blackbox: 'Blackbox log feed', cloudflare_access: 'Cloudflare Access', cloudflare_security: 'Cloudflare security events',
     cloudflare_edge: 'Cloudflare edge estimates', verification: 'Address list' };
+  // sourceName is a collection source's readable name.
   const sourceName = (x) => SOURCE_NAME[x] || x;
   // auxiliary says whether a partition only supports others (a history pass, an address list): it never decides coverage.
   const auxiliary = (x) => x.capability === 'reference' || x.capability === 'backfill';
@@ -259,8 +260,8 @@
     setCrumb(...parts);
   }
 
-  // loadNames keeps project names and Tide's catalog for labels and filters, refreshed every five minutes.
   let namesAt = 0;
+  // loadNames keeps project names and Tide's catalog for labels and filters, refreshed every five minutes.
   async function loadNames(get) {
     if (Date.now() - namesAt < 300e3) return;
     const [r, c] = await Promise.all([soft(get('projects', {}, { noRange: true })), soft(get('catalog', {}, { noRange: true }))]);
@@ -276,11 +277,15 @@
 
   // catalog is Tide's agent catalog, when it could be read: agents, categories, AI services and address lists.
   let catalog = null;
+  // catalogAgent is an agent's catalog entry, when the catalog was read.
   const catalogAgent = (id) => (catalog && id ? catalog.agents.find((a) => a.id === id) : null);
+  // agentName is an agent's name, or its ID when the catalog doesn't have it.
   const agentName = (id) => (catalogAgent(id) || {}).name || id;
   // agentLink links an agent's own page.
   const agentLink = (params, id, label) => (id ? h('a', { href: link(`agents/${encodeURIComponent(id)}`, params) }, label || agentName(id)) : h('span', { class: 'muted' }, 'unidentified'));
+  // words turns an ID's underscores into spaces.
   const words = (x) => String(x || '').replace(/_/g, ' ');
+  // categoryName is a category's readable name.
   const categoryName = (id) => (id === 'ai' ? 'AI agents' : words(id));
   // classChip marks a client that isn't a browser: automated with its agent, other or unknown.
   function classChip(params, cls, agent) {
@@ -388,6 +393,7 @@
 
   // ---------- Overview ----------
 
+  // viewOverview is the Analytics overview: requests, engagement and automated traffic over the range.
   async function viewOverview({ params, range, get }) {
     const project = params.get('project') || '';
     const prevRange = { from: range.from - range.span, to: range.from };
@@ -579,6 +585,7 @@
     return { body, box, foot, empty: count === 0 };
   }
 
+  // viewJourneys lists sessions, newest first, with their paths.
   async function viewJourneys({ params, range, get }) {
     const project = params.get('project') || '', visitor = params.get('visitor') || '';
     const traffic = params.get('traffic') || '', agent = params.get('agent') || '';
@@ -613,6 +620,7 @@
     try { return new URL(u).host || u; } catch { return u; }
   }
 
+  // viewSession is one session's path through the pages and its events in order.
   async function viewSession({ params, arg, get }) {
     let env, moved = null;
     try {
@@ -743,6 +751,7 @@
   // clock is a time of day with seconds.
   const clock = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const KIND = { http: 'Request', auth: 'Sign-in', security: 'Security', custom: 'Event' };
+  // kindTag is an event's kind as a tag.
   const kindTag = (e) => h('span', { class: `kind k-${e.kind}` }, KIND[e.kind] || e.kind);
   // whatText says what an event was.
   function whatText(e) {
@@ -829,6 +838,7 @@
 
   // ---------- Audience and visitors ----------
 
+  // viewAudience is who visited: visitor counts, coarse client details and the visitors active in the range.
   async function viewAudience({ params, get }) {
     const project = params.get('project') || '';
     const chosen = params.get('traffic') || 'browser';
@@ -886,6 +896,7 @@
     return parts.join(' · ') || 'not observed';
   };
 
+  // viewVisitor is one visitor: the addresses they were seen from, their projects and their sessions.
   async function viewVisitor({ params, arg, get }) {
     let env;
     try {
@@ -941,8 +952,7 @@
 
   // ---------- Projects ----------
 
-  // notLogged is the projects Tide has never read a request line for, from its traffic per host:
-  // their origin figures are unknown, not zero, though Cloudflare may still estimate their edge.
+  // notLogged is the projects Tide never read a request line for: unknown at the origin, not zero.
   function notLogged(hosts) {
     const m = new Map();
     if (hosts && hosts.value) for (const p of hosts.value.data.projects) if (p.origin === null) m.set(p.id, p);
@@ -954,6 +964,7 @@
   const LEGACY = 'Its request lines carry no client information, so Tide can\'t tell browsers from bots: engagement is unknown, not zero';
   const UNINSTRUMENTED = 'This site writes no request lines Tide can count, so its origin figures are unknown, not zero';
 
+  // viewProjects compares the projects Tide counts, marking those it never logged at the origin.
   async function viewProjects({ params, range, get }) {
     const [env, hosts] = await Promise.all([get('projects'), soft(get('hosts', { bucket: range.bucket }))]);
     V.setUpdated(env.generated_at);
@@ -995,6 +1006,7 @@
           hosts.err ? ` Which projects aren't logged couldn't be read: ${hosts.err.message}` : ''))];
   }
 
+  // viewProject is one project's figures, trend and pages, optionally beside another project.
   async function viewProject({ params, arg, range, get }) {
     const cmp = params.get('vs') || '';
     const [env, ov, other, hosts] = await Promise.all([
@@ -1132,6 +1144,7 @@
 
   // ---------- Traffic ----------
 
+  // viewTraffic is the audience's traffic by client, or every site's operational traffic.
   async function viewTraffic(ctx) {
     const { params, range, get } = ctx;
     const project = params.get('project') || '';
@@ -1206,6 +1219,7 @@
         k === 'unidentified' ? `${VERIFY[k]} ${fmtCount(v[k])}` : h('a', { href: link(sub, params, { verification: k }) }, `${VERIFY[k]} ${fmtCount(v[k])}`)))));
   }
 
+  // viewAgents is automated traffic by agent, category and verification.
   async function viewAgents({ params, range, get }) {
     const project = params.get('project') || '', category = params.get('category') || '', verification = params.get('verification') || '';
     const env = await get('agents', { project, category, verification, bucket: range.bucket });
@@ -1288,6 +1302,7 @@
       catalog.notes.length ? h('ul', { class: 'notes' }, catalog.notes.map((n) => h('li', null, n))) : null);
   }
 
+  // viewAgent is one automated agent: its verification, the paths it fetched and its recent requests.
   async function viewAgent({ params, arg, range, get }) {
     const project = params.get('project') || '', verification = params.get('verification') || '';
     let env;
@@ -1334,6 +1349,7 @@
 
   // ---------- Acquisition ----------
 
+  // viewAcquisition is where sessions came from and how visitors moved between projects.
   async function viewAcquisition({ params, get }) {
     const project = params.get('project') || '';
     const [ref, tr] = await Promise.all([get('referrals', { project }), get('transitions', { project })]);
@@ -1428,6 +1444,7 @@
 
   const EVENT_FIELDS = [['service', 'Service'], ['host', 'Host'], ['source', 'Source'], ['event', 'Event'], ['action', 'Action']];
 
+  // viewEvents lists requests, sign-ins, security and custom events with filters.
   async function viewEvents({ params, range, get }) {
     const f = { project: params.get('project') || '', kind: params.get('kind') || '', order: params.get('order') || 'desc',
       visitor: params.get('visitor') || '', session: params.get('session') || '', ...clientQuery(params) };
@@ -1489,6 +1506,7 @@
 
   // ---------- Collection ----------
 
+  // viewCollection is Tide's own state: its sources, coverage, gaps and storage.
   async function viewCollection({ get }) {
     const [st, src, sto, health] = await Promise.all([
       soft(get('status', {}, { noRange: true })), soft(get('sources', {}, { noRange: true })), soft(get('storage', {}, { noRange: true })), soft(get('health', {}, { noRange: true }))]);

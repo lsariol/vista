@@ -169,9 +169,10 @@
     ok: 'Answering', stale: 'Stale', unavailable: 'Unavailable', not_connected: 'Not connected',
     warn: 'Warning', info: 'Note',
   };
-  // badge is a state's dot and label.
+  // TONE is the color each state's badge wears.
   const TONE = { healthy: 'green', ok: 'green', operational: 'green', available: 'green', updating: 'blue', degraded: 'amber', warn: 'amber', stale: 'amber',
     down: 'red', unavailable: 'red' };
+  // badge is a state's dot and label.
   function badge(state, text) {
     return h('span', { class: `badge ${TONE[state] || 'gray'}` }, h('i', { class: 'bdot', 'aria-hidden': 'true' }), text || LABEL[state] || state);
   }
@@ -262,8 +263,9 @@
   const rangeSel = $('#range');
 
   // ---------- Pages and routing ----------
-  // ownRange marks a page the shared range doesn't apply to: it has its own, or fixed periods. The menu isn't shown there.
+  // GROUPS names the sidebar's groups of pages.
   const GROUPS = { ops: 'Operations', inv: 'Investigation' };
+  // PAGES are Vista's own pages; ownRange marks one the shared range menu doesn't apply to.
   const PAGES = [
     { id: 'overview', label: 'Overview', icon: 'home', group: 'ops', render: renderOverview, auto: true, sub: 'What needs attention on Spark and its projects' },
     { id: 'projects', label: 'Projects', icon: 'box', group: 'ops', render: renderProjects, auto: true, sub: 'Every project Sonar watches: health, version, availability and errors' },
@@ -610,8 +612,8 @@
     };
   }
 
-  // sparkArea is a small filled trend, scaled to its own range so movement shows.
   let sparkId = 0;
+  // sparkArea is a small filled trend, scaled to its own range so movement shows.
   function sparkArea(values, color, label) {
     const W = 120, H = 34;
     const nums = values.filter(isNum);
@@ -710,8 +712,8 @@
     return wrap;
   }
 
-  // drawChart draws a time chart's grid, lines, deploy markers and tooltip at width W.
   let chartSeq = 0;
+  // drawChart draws a time chart's grid, lines, deploy markers and tooltip at width W.
   function drawChart(wrap, W, { height = 190, from, to, series, markers = [], shades = [], label, yMax = 100,
     axis = (v) => `${Math.round(v)}%`, tipFmt = (v) => fmtPct(v, 1), unit }) {
     const H = height, pad = { l: 52, r: 10, t: 10, b: 22 };
@@ -821,8 +823,7 @@
     return out;
   }
 
-  // tickLabel is a time axis label: a time of day, a weekday, a date or a month, by how long the axis is.
-  // unit 'day' labels days whatever the span, for a chart of one value a day.
+  // tickLabel is a time axis label by the axis's length, or a date whatever the length when unit is 'day'.
   function tickLabel(t, span, unit) {
     const d = new Date(t);
     if (span <= 36 * 3600e3 && unit !== 'day') return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -1000,6 +1001,7 @@
   // EXCLUDED names Tide's reasons for leaving requests out of the audience figures.
   const EXCLUDED = { monitor: 'monitor checks', internal_address: 'Spark\'s own address', address: 'private addresses', user_agent: 'configured agents',
     path: 'configured paths', host: 'configured hosts', unknown: 'stored before reasons were kept' };
+  // exclusionText lists what was left out and how much.
   const exclusionText = (list) => list.map((e) => `${EXCLUDED[e.name] || e.name}: ${fmtCount(e.count)}`).join(', ');
 
   // trafficSpark is a host's requests per bucket; a bucket its source doesn't cover is a gap, not zero.
@@ -1743,8 +1745,7 @@
     }
   }
 
-  // tideSites is what the traffic per site says about a project's sites in Tide: its Tide project,
-  // and whether any was ever logged at the origin. Null when Tide attributes none of its sites to it.
+  // tideSites is a project's Tide project and whether any of its sites was ever logged at the origin; null when Tide has none.
   function tideSites(traffic, name) {
     const hosts = traffic.hosts.filter((x) => x.project === name && x.tide_project);
     if (!hosts.length) return null;
@@ -1981,8 +1982,7 @@
       h('div', { class: 'legend' }, h('span', null, h('i', { style: { background: COLORS.err } }), 'Errors'), h('span', null, h('i', { style: { background: COLORS.warn } }), 'Warnings')));
   }
 
-  // barChart is two counts per bucket, stacked, at its container's width.
-  // since is when the counts begin, when that's inside the first bucket: its bar holds only what came after.
+  // barChart is two counts per bucket, stacked, at its container's width; since is when counting began, if mid-bucket.
   function barChart({ start, step, err, warn, since, height = 130, names = ['errors', 'warnings'], label = 'Error and warning lines per bucket', day = false }) {
     const wrap = h('div', { class: 'chart-wrap' });
     const draw = (W) => {

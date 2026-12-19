@@ -52,6 +52,7 @@ var tidePaths = map[string]string{
 	"/v1/agents": "agents", "/v1/agents/gptbot": "agent", "/v1/catalog": "catalog", "/v1/hosts": "hosts",
 }
 
+// newTideHandler is Vista's handler reading a Tide stand-in that answers with the golden files.
 func newTideHandler(t *testing.T) (http.Handler, *tideStandIn) {
 	t.Helper()
 	st := &tideStandIn{override: map[string]string{}}
@@ -76,6 +77,7 @@ func newTideHandler(t *testing.T) (http.Handler, *tideStandIn) {
 	return New(source.NewSet(cfg, quiet), quiet, cfg.Version), st
 }
 
+// asked is every path and query the stand-in was asked, in order.
 func (st *tideStandIn) asked() []string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -88,6 +90,7 @@ type errorBody struct {
 	Code  string `json:"code"`
 }
 
+// decodeError reads Vista's error body.
 func decodeError(t *testing.T, rec *httptest.ResponseRecorder) errorBody {
 	t.Helper()
 	var e errorBody

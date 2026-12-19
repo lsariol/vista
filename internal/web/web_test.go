@@ -171,8 +171,7 @@ func TestAssetsVersioned(t *testing.T) {
 	}
 }
 
-// TestPagesReplaceThroughPut keeps every DOM replacement going through put. replaceChildren turns
-// a list into "[object HTMLDivElement],…" and null into "null", which is how both once reached the page.
+// TestPagesReplaceThroughPut keeps replacements in put: replaceChildren once put "[object …]" and "null" on the page.
 func TestPagesReplaceThroughPut(t *testing.T) {
 	for _, name := range []string{"app.js", "analytics.js"} {
 		b, err := static.ReadFile("static/" + name)
