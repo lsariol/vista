@@ -2278,7 +2278,8 @@
   async function renderSources({ page, signal }) {
     const o = await loadOverview({ signal });
     const version = (name) => { const p = o.projects.find((x) => x.name === name); return p && p.version; };
-    const versions = { sonar: version('sonar'), blackbox: o.logs && o.logs.version, lighthouse: version('lighthouse'), tide: version('tide') };
+    // Blackbox and Tide report their own version; Sonar knows the others' from their containers.
+    const versions = { sonar: version('sonar'), blackbox: o.logs && o.logs.version, lighthouse: version('lighthouse'), tide: o.tide_version || version('tide') };
     const st = sourcesState(o.sources);
     const extra = {
       sonar: () => [o.spark.collectors.length ? h('div', { class: 'chips' }, o.spark.collectors.map((c) => h('span', {

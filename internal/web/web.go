@@ -285,7 +285,10 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			note(st)
 		},
 		func() {
-			_, _, st := s.src.TideStatus.Get(ctx)
+			v, have, st := s.src.TideStatus.Get(ctx)
+			if have {
+				in.TideVersion = v.Data.Version
+			}
 			note(st)
 		},
 	)
