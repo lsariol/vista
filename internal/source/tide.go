@@ -158,7 +158,10 @@ func tideError(status int, body io.Reader) *TideError {
 	case http.StatusTooManyRequests:
 		msg = "Tide is busy with other queries; Vista tries again at its next refresh"
 	default:
-		msg = "Tide: " + orDefault(msg, http.StatusText(status))
+		msg = orDefault(msg, http.StatusText(status))
+		if !strings.HasPrefix(msg, "Tide ") { // on_hold's message already names Tide
+			msg = "Tide: " + msg
+		}
 	}
 	if code == "" {
 		code = "http_" + strconv.Itoa(status)
