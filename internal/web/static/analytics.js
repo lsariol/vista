@@ -4,7 +4,7 @@
 (() => {
   const V = window.VistaUI;
   const { h, s, put, icon, badge, kv, section, panelHead, heading, plural, ago, fmtTime, fmtFull, fmtCount, fmtBytes,
-    fmtSeconds, fmtPct, isNum, niceMax, lineChart, sortRows, sortHeader, store, banner, segment, setCrumb, SERIES, STATUS } = V;
+    fmtSeconds, fmtPct, isNum, niceMax, lineChart, sortRows, sortHeader, store, banner, segment, setCrumb, soft, SERIES, STATUS } = V;
 
   const TABS = [
     ['', 'Overview'], ['journeys', 'Journeys'], ['audience', 'Audience'], ['agents', 'Automated'], ['projects', 'Projects'],
@@ -79,11 +79,6 @@
       return V.api(`/api/v1/analytics/${path}${qs ? `?${qs}` : ''}`, { signal });
     };
   }
-  // soft turns a failed read into its error, so one part of a page can fail alone.
-  const soft = (p) => p.then((value) => ({ value }), (err) => {
-    if (err && err.name === 'AbortError') throw err;
-    return { err };
-  });
 
   // ---------- Values ----------
 
