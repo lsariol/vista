@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.5.1 (2026-12-21)
+
+What Tide v0.1.4 adds: errors per path, hostnames kept out of the audience figures, and the project list Tide reads from Sonar.
+
+### Added
+
+- Analytics › Traffic and each project's Analytics page list the top failing endpoints: the paths with the most server errors, then client errors, with both counts and the requests beside each.
+- Every list of paths shows how many of its requests were answered with a client error (4xx) or a server error (5xx).
+- A site whose project marks it operational-only is labelled so on the Spark page's traffic, in the project panel and on Analytics › Traffic › Operational. A project whose sites are all operational-only shows its audience figures as left out by design rather than as zero, and the project panel no longer asks Tide for its visitors.
+- Collection lists the project list Tide reads from Sonar, with its state, any error and the service labels Tide couldn't use. Among what needs attention, those labels read as project metadata warnings.
+- A project's Analytics page says whether Tide knows it from its settings, from Sonar's labels or from its log lines.
+
+### Changed
+
+- A source's error in Collection is shown whenever Tide reports one, since Tide clears it once the source answers again.
+- Requests excluded because their site is operational-only are named so, instead of "configured hosts".
+- A project's other names leave out its ID, which a project Tide made from Sonar's labels also has as its alias.
+- Vista's own service carries `com.mobasity.analytics: operational-only`, so its use stays out of the audience figures.
+
 ## v0.5.0 (2026-12-21)
 
 A redesign of every page around what needs attention, and the corrections Tide v0.1.3 makes to its analytics.

@@ -15,7 +15,7 @@ Vista is a private, read-only dashboard for Spark, the server Mobasity's project
 - See error counts per project, repeated errors grouped together, and the newest error lines.
 - Search the logs every container wrote, see warnings and errors charted over the range, open a line's fields, and read the lines around it. Press / on any page to find a page, a view, a project or text in the logs.
 - Review availability, every incident in the last 30 days with when it began and ended and, for slow outside checks, where the slowest answer's time went, and the days each project was down or degraded.
-- Follow visitors across the projects in the Analytics pages: requests by client (browsers, automated agents, other and unknown), and browser page views, visitors and sessions over time with the previous period for comparison, each session's path through the pages and its events in order, where visitors came from, including AI products, and how they move between projects, events and sign-in decisions with filters, and how complete and fresh the collected data is. Traffic shows the audience figures, or every site's operational traffic at the edge and at the origin with its trend. Each project's panel shows its visitors for the chosen range.
+- Follow visitors across the projects in the Analytics pages: requests by client (browsers, automated agents, other and unknown), and browser page views, visitors and sessions over time with the previous period for comparison, each session's path through the pages and its events in order, where visitors came from, including AI products, and how they move between projects, events and sign-in decisions with filters, the paths answering the most errors, and how complete and fresh the collected data is. Traffic shows the audience figures, or every site's operational traffic at the edge and at the origin with its trend; a site whose project keeps it out of the audience figures is marked operational. Each project's panel shows its visitors for the chosen range.
 - See automated traffic by agent, category and operator, such as AI crawlers, search engines and assistants, with whether each agent's requests came from its operator's published addresses, and open any agent for the paths it fetched and its recent requests.
 - Compare requests at the origin with Cloudflare's estimate at the edge, always shown apart: what each served, how requests were classified, and what was left out of the audience figures.
 - Open any visitor from a list or session to see the addresses they were seen from, when, on which projects, and their sessions. Addresses appear only there, never in a list, chart or link.
@@ -47,7 +47,7 @@ VISTA_TIDE_URL=http://localhost:2598 VISTA_TIDE_TOKEN=dev \
 go run ./cmd/vista serve
 ```
 
-To see how Vista shows Tide in trouble, start the stand-in with `DEVSOURCES_TIDE` set to `partial` (a failing feed and a gap), `cloudflare` (Cloudflare's sources on, with sampled security events), `noedge` (no edge estimates), `down` or `hold`.
+To see how Vista shows Tide in trouble, start the stand-in with `DEVSOURCES_TIDE` set to `partial` (a failing feed, a gap and a service label Tide couldn't use), `cloudflare` (Cloudflare's sources on, with sampled security events, and Sonar's project list failing), `noedge` (no edge estimates), `down` or `hold`.
 
 Open <http://localhost:3010>. `go run ./cmd/vista health` exits 0 while it's up, and `go run ./cmd/vista help` lists the other commands.
 
@@ -74,7 +74,7 @@ Everything is read from the environment.
 | `VISTA_TIDE_URL` | | Tide's API, such as `http://tide:4040` |
 | `VISTA_TIDE_TOKEN` | | Vista's bearer token for Tide, with the `analytics:read`, `visitor:detail` and `status:read` scopes |
 
-A source without its address and token is shown as not connected; Vista still starts. Vista reads Tide's schema version 2, which Tide v0.1.2 and later serve. With Tide v0.1.3 or later it also shows unverified agents on the Analytics overview, undeclared automation, what each site's request lines let Tide count, and what Tide's storage forecast rests on.
+A source without its address and token is shown as not connected; Vista still starts. Vista reads Tide's schema version 2, which Tide v0.1.2 and later serve. With Tide v0.1.3 or later it also shows unverified agents on the Analytics overview, undeclared automation, what each site's request lines let Tide count, and what Tide's storage forecast rests on. With Tide v0.1.4 or later it shows the top failing endpoints, the 4xx and 5xx answers on every path, which sites are operational-only, and the project list Tide reads from Sonar, with the labels it couldn't use.
 
 ### Signing in
 
@@ -109,7 +109,7 @@ The pages read Tide through Vista's own read-only API. Each route takes the same
 
 `from` and `to` are RFC 3339 times at most 366 days apart; `bucket=hour` covers at most 31 days. `traffic` is `browser`, `automated`, `other` or `unknown`; `agent` is an agent ID from the catalog; `category` is a category ID or `ai`; `verification` is `verified`, `failed` or `unverified`. Errors are `{"error": "...", "code": "..."}`: `400` for a parameter Vista refuses, `404` when Tide has no such project, visitor or session, `503` with code `not_connected` when Tide isn't set up, `503` with `Retry-After` when Tide is busy or unavailable, and `502` when it can't be reached. A session's ID can change when a late event arrives: the page then looks for the visitor's session that covers the same time.
 
-The Analytics pages read `hosts` to tell a project Tide has never read a request line for, whose origin figures are unknown rather than zero. Operational traffic per site, under Analytics › Traffic and summarized on the Spark page, doesn't go through this API: Vista reads Tide's `/v1/hosts` itself, one request for every host, kept for five minutes per range, and puts it in `GET /api/v1/overview`. It counts every request, including those the audience figures leave out, such as monitors, and it marks hours imported from earlier history.
+The Analytics pages read `hosts` to tell a project Tide has never read a request line for, whose origin figures are unknown rather than zero, and a project whose sites are operational-only, whose audience figures are empty by design. Operational traffic per site, under Analytics › Traffic and summarized on the Spark page, doesn't go through this API: Vista reads Tide's `/v1/hosts` itself, one request for every host, kept for five minutes per range, and puts it in `GET /api/v1/overview`. It counts every request, including those the audience figures leave out, such as monitors, and it marks hours imported from earlier history.
 
 ## Development
 
@@ -132,7 +132,7 @@ The dashboard is plain HTML, CSS and JavaScript in `internal/web/static`, built 
 
 ## Deployment
 
-`docker-compose.yml` is written for [Lighthouse](https://github.com/lsariol/lighthouse), which deploys each version tag. It expects an external Docker network named `spark`, on which Sonar, Blackbox, Lighthouse and Tide answer, and reads its tokens and Access settings from the environment. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+`docker-compose.yml` is written for [Lighthouse](https://github.com/lsariol/lighthouse), which deploys each version tag. It expects an external Docker network named `spark`, on which Sonar, Blackbox, Lighthouse and Tide answer, and reads its tokens and Access settings from the environment. The label `com.mobasity.analytics: operational-only` tells Tide that requests to Vista are its own use, not visitors, so they stay out of the audience figures. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
