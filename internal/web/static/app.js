@@ -1795,17 +1795,19 @@
     }
   }
 
-  // tideSites is a project's Tide project and whether any of its sites was ever logged at the origin; null when Tide has none.
+  // tideSites is a project's Tide project, whether any of its sites was ever logged at the origin, and its operational-only sites; null when Tide has none.
   function tideSites(traffic, name) {
     const hosts = traffic.hosts.filter((x) => x.project === name && x.tide_project);
     if (!hosts.length) return null;
     return { id: hosts[0].tide_project, hosts: hosts.map((x) => x.host), logged: hosts.some((x) => x.origin),
-      operational: hosts.every((x) => x.analytics === 'operational-only') };
+      ops: hosts.filter((x) => x.analytics === 'operational-only').map((x) => x.host) };
   }
+  // opsText says which sites are kept out of the audience figures.
+  const opsText = (ops) => (ops.length ? `${ops.join(', ')} ${ops.length === 1 ? 'is' : 'are'} operational-only, so ${ops.length === 1 ? 'its' : 'their'} requests aren't in the audience figures. ` : '');
 
   // loadVisits puts Tide's counts for a project over the range into host, asking Tide only when it counts the project.
   async function loadVisits(name, host, traffic) {
-    let id = name;
+    let id = name, ops = [];
     if (traffic) {
       const sites = tideSites(traffic, name);
       if (!sites) {
@@ -1813,17 +1815,13 @@
           'A site is counted once Tide lists it and it logs its requests in the standard format.'));
         return;
       }
-      if (sites.operational) {
-        put(host, h('div', { class: 'card muted' }, `Operational only: ${name}'s labels keep ${sites.hosts.join(', ')} out of the audience figures, `,
-          'so Tide counts no visitors or sessions for it. Every request is in the rows above, as excluded.'));
-        return;
-      }
       if (!sites.logged) {
         put(host, h('div', { class: 'card muted' }, `Not logged at the origin: Tide has never read a request line for ${sites.hosts.join(', ')}, `,
-          'so its requests, visitors and sessions at the origin are unknown, not zero. Cloudflare\'s estimate is above.'));
+          'so its requests, visitors and sessions at the origin are unknown, not zero. Cloudflare\'s estimate is above. ', opsText(sites.ops)));
         return;
       }
       id = sites.id;
+      ops = sites.ops;
     }
     // The same window as the traffic per site when it covers this range, so the two can be compared.
     let to = Math.ceil(Date.now() / 60000) * 60000, from = to - rangeMs(state.range);
@@ -1834,6 +1832,12 @@
       const env = await api(`/api/v1/analytics/projects/${encodeURIComponent(id)}?${qs}`);
       const st = env.data.stats;
       const ins = env.data.project.instrumentation;
+      // Operational only when every hostname it owns is; the traffic lists only sites with requests in the range.
+      if (ops.length && env.data.project.hosts.every((x) => ops.includes(x))) {
+        put(host, h('div', { class: 'card muted' }, `Operational only: ${name}'s labels keep ${ops.join(', ')} out of the audience figures, `,
+          'so Tide counts no visitors or sessions for it. Every request is in the rows above, as excluded.'));
+        return;
+      }
       // A legacy site logs requests without client information, so Tide can't tell browsers apart: engagement is unknown.
       const legacy = ins && ins.state === 'legacy';
       const browsers = (v) => (legacy ? h('span', { class: 'muted', title: 'Its request lines carry no client information' }, 'unknown') : fmtCount(v));
@@ -1843,7 +1847,7 @@
         kv('Sessions started, browsers', browsers(st.sessions_started)), kv('Server errors at the origin', h('span', { class: st.responses_5xx ? 'red' : '' }, fmtCount(st.responses_5xx))),
         env.coverage.state !== 'complete_within_observed_scope' ? kv('Coverage', h('span', { class: 't-degraded' }, env.coverage.state.replace(/_/g, ' '))) : null,
         h('p', { class: 'note' }, legacy ? 'Its request lines carry no client information, so Tide can\'t tell browsers from bots: engagement is unknown, not zero. '
-          : '', 'Audience figures: excluded requests, such as monitor checks, are left out, unlike the requests per host above.'),
+          : '', 'Audience figures: excluded requests, such as monitor checks, are left out, unlike the requests per host above. ', opsText(ops)),
         h('div', { class: 'quick-links' }, h('a', { class: 'btn', href: `#/analytics/projects/${encodeURIComponent(id)}` }, icon('chart', 15), 'Analytics'),
           h('a', { class: 'btn', href: `#/analytics/journeys?project=${encodeURIComponent(id)}` }, icon('pulse', 15), 'Journeys'))));
     } catch (err) {

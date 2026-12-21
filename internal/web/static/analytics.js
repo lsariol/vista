@@ -975,31 +975,27 @@
   const UNINSTRUMENTED = 'This site writes no request lines Tide can count, so its origin figures are unknown, not zero';
   const OPERATIONAL = 'Operational only: its labels keep its hosts out of the audience figures, so they\'re empty by design, not zero traffic';
 
-  // operationalHosts is, per project, its hosts with traffic in the range and those its labels mark operational-only, from /v1/hosts.
+  // operationalHosts is, per project, its hosts /v1/hosts marks operational-only; it lists only hosts with traffic in the range.
   function operationalHosts(hosts) {
     const m = new Map();
     if (hosts && hosts.value) {
       for (const x of hosts.value.data.hosts) {
-        if (!x.project) continue;
-        const e = m.get(x.project) || { all: 0, ops: [] };
-        e.all++;
-        if (x.analytics === 'operational-only') e.ops.push(x.host);
-        m.set(x.project, e);
+        if (x.project && x.analytics === 'operational-only') m.set(x.project, [...(m.get(x.project) || []), x.host]);
       }
     }
     return m;
   }
-  // allOperational says whether every host of a project with traffic is operational-only.
-  const allOperational = (ops, id) => { const e = ops.get(id); return !!e && e.ops.length > 0 && e.ops.length === e.all; };
+  // allOperational says whether every hostname the project owns is operational-only; one without traffic isn't known to be.
+  const allOperational = (ops, p) => { const o = ops.get(p.id) || []; return o.length > 0 && p.hosts.every((x) => o.includes(x)); };
   // operationalBanner says which of a project's hosts are left out of the audience figures, and where their requests are.
-  function operationalBanner(params, id, ops) {
-    const e = ops.get(id);
-    if (!e || !e.ops.length) return null;
-    const one = e.ops.length === 1, full = e.ops.length === e.all;
-    return banner('info', 'info', full ? 'Operational only' : `${plural(e.ops.length, 'host', 'hosts')} operational only`,
-      [`Its labels mark ${e.ops.join(', ')} operational-only: Tide keeps ${one ? 'its' : 'their'} requests out of the audience figures`,
+  function operationalBanner(params, p, ops) {
+    const o = ops.get(p.id) || [];
+    if (!o.length) return null;
+    const one = o.length === 1, full = allOperational(ops, p);
+    return banner('info', 'info', full ? 'Operational only' : `${plural(o.length, 'host', 'hosts')} operational only`,
+      [`Its labels mark ${o.join(', ')} operational-only: Tide keeps ${one ? 'its' : 'their'} requests out of the audience figures`,
         full ? ', so the figures here are empty by design, not zero traffic. ' : '. ',
-        'Every request is under ', h('a', { href: link('traffic', params, { view: 'operational', project: id }) }, 'Traffic › Operational'), ', as excluded.']);
+        'Every request is under ', h('a', { href: link('traffic', params, { view: 'operational', project: p.id }) }, 'Traffic › Operational'), ', as excluded.']);
   }
 
   // viewProjects compares the projects Tide counts, marking those it never logged at the origin.
@@ -1013,7 +1009,7 @@
     const total = rows.reduce((n, x) => n + x.stats.requests, 0);
     const wrap = h('div', { class: 'scroll-x' });
     // unknownWhy is why a project's figure isn't shown: not logged at the origin, operational only, or no client information.
-    const unknownWhy = (x, browsers) => (off.has(x.project.id) ? NOT_LOGGED : allOperational(ops, x.project.id) ? OPERATIONAL : browsers && legacy(x) ? LEGACY : '');
+    const unknownWhy = (x, browsers) => (off.has(x.project.id) ? NOT_LOGGED : allOperational(ops, x.project) ? OPERATIONAL : browsers && legacy(x) ? LEGACY : '');
     // stat is a count from the origin, or a dash with its reason.
     const stat = (key, cls, browsers) => ({ num: true, sort: (x) => (unknownWhy(x, browsers) ? null : x.stats[key]),
       cell: (x) => (unknownWhy(x, browsers) ? h('td', { class: 'num' }, h('span', { class: 'muted', title: unknownWhy(x, browsers) }, '—'))
@@ -1024,8 +1020,8 @@
         off.has(x.project.id) ? h('div', { class: 'cov', title: NOT_LOGGED }, h('span', { class: 'chip tiny' }, 'not logged at the origin'),
           off.get(x.project.id).edge ? h('span', { title: 'Every request Cloudflare estimates for its sites, excluded and imported hours included, as under Traffic › Operational' }, ` ≈ ${fmtCount(off.get(x.project.id).edge.requests)} requests at the edge, unfiltered`) : '') : null,
         legacy(x) ? h('div', { class: 'cov', title: LEGACY }, h('span', { class: 'chip tiny' }, 'no client information')) : null,
-        ops.has(x.project.id) && ops.get(x.project.id).ops.length ? h('div', { class: 'cov', title: OPERATIONAL }, h('span', { class: 'chip tiny' },
-          allOperational(ops, x.project.id) ? 'operational only' : `operational: ${ops.get(x.project.id).ops.join(', ')}`)) : null) },
+        ops.has(x.project.id) ? h('div', { class: 'cov', title: OPERATIONAL }, h('span', { class: 'chip tiny' },
+          allOperational(ops, x.project) ? 'operational only' : `operational: ${ops.get(x.project.id).join(', ')}`)) : null) },
       { key: 'requests', label: 'Requests', num: true, sort: (x) => (unknownWhy(x) ? null : x.stats.requests), cell: (x) => (unknownWhy(x)
         ? h('td', { class: 'num' }, h('span', { class: 'muted', title: unknownWhy(x) }, '—'))
         : h('td', { class: 'num' }, fmtCount(x.stats.requests),
@@ -1077,7 +1073,7 @@
     const ms = (v) => `${Math.round(v)} ms`;
     return [
       coverageBox(env, { what: p.name }),
-      operationalBanner(params, p.id, ops),
+      operationalBanner(params, p, ops),
       legacy ? banner('info', 'info', 'No client information in its request lines', `${LEGACY}. Requests and server errors at the origin are counted${p.instrumentation.requests_from ? ` since ${fmtFull(p.instrumentation.requests_from)}` : ''}.`) : null,
       h('article', { class: 'card panel summary' },
         panelHead('◇', p.name, h('div', { class: 'panel-tools' }, compareSel)),
@@ -1116,7 +1112,7 @@
       h('div', { class: 'grid grid-2-1' },
         h('article', { class: 'card panel' }, panelHead('▤', 'Top pages and routes'), routesTable(params, t.top_routes)),
         h('article', { class: 'card panel' }, panelHead('◎', 'Browsers'), bars(t.audience.browsers), h('div', { class: 'eyebrow section-gap' }, 'Countries'), bars(t.audience.countries))),
-      failingCard(params, t.top_failing_routes),
+      failingCard(params, t.top_failing_routes, t.status_classes),
       edgeCard(params, env, t.edge, range),
     ];
   }
@@ -1126,7 +1122,7 @@
     const p = env.data.project;
     return [
       coverageBox(env, { what: p.name }),
-      operationalBanner(params, p.id, ops),
+      operationalBanner(params, p, ops),
       h('article', { class: 'card panel summary' }, panelHead('◇', p.name),
         h('div', { class: 'kv-grid' }, kv('ID', h('span', { class: 'mono' }, p.id)), kv('Also called', otherNames(p) || '—'),
           kv('Hosts', p.hosts.join(', ') || '—'), kv('Services', p.services.join(', ') || '—'), kv('Known from', ORIGIN[p.origin] || words(p.origin))),
@@ -1182,8 +1178,10 @@
 
   // pathCell is a path with its host; the route template Tide matched is a hint in its title.
   const pathCell = (r) => h('td', { class: 'mono-ish wrap', title: r.route && r.route !== r.path ? `Route ${r.route}` : '' }, `${r.host || ''}${r.path}`);
-  // errorsCell is a path's client and server errors.
-  const errorsCell = (r) => h('td', { class: `num ${r.responses_5xx ? 'red' : ''}` }, `${fmtCount(r.responses_4xx)} / ${fmtCount(r.responses_5xx)}`);
+  // errorsCell is a path's client and server errors; a Tide before v0.1.4 doesn't count them, so they're unknown.
+  const errorsCell = (r) => (isNum(r.responses_4xx) && isNum(r.responses_5xx)
+    ? h('td', { class: `num ${r.responses_5xx ? 'red' : ''}` }, `${fmtCount(r.responses_4xx)} / ${fmtCount(r.responses_5xx)}`)
+    : h('td', { class: 'num' }, num(null, 'This version of Tide doesn\'t count errors per path')));
 
   // routesTable is the busiest paths, with the errors each answered.
   function routesTable(params, routes) {
@@ -1196,11 +1194,14 @@
   }
 
   // failingCard is the paths with the most server errors, then client errors, as Tide ranks them.
-  function failingCard(params, routes) {
+  function failingCard(params, routes, statuses) {
     const head = panelHead('⚠', 'Top failing endpoints', h('span', { class: 'muted' }, 'Most server errors, then client errors'));
     if (!routes) return h('article', { class: 'card panel' }, head, h('div', { class: 'empty' }, 'This version of Tide doesn\'t report failing paths.'));
     if (!routes.length) return h('article', { class: 'card panel' }, head, h('div', { class: 'all-clear' }, h('i', { class: 'dot healthy' }), 'No request was answered with an error in this range.'));
     const max = Math.max(1, ...routes.map((r) => r.responses_5xx + r.responses_4xx));
+    // Tide lists 20 paths at most; they hold every error answer unless more paths failed.
+    const answered = (statuses || []).filter((x) => x.name === '4xx' || x.name === '5xx').reduce((n, x) => n + x.count, 0);
+    const more = answered > routes.reduce((n, r) => n + r.responses_4xx + r.responses_5xx, 0);
     return h('article', { class: 'card panel' }, head,
       h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
         h('thead', null, h('tr', null, h('th', null, 'Path'), h('th', null, 'Errors'), h('th', { class: 'num', title: 'Server errors' }, '5xx'),
@@ -1212,7 +1213,7 @@
           h('td', { class: `num ${r.responses_5xx ? 'red' : ''}` }, fmtCount(r.responses_5xx)), h('td', { class: 'num' }, fmtCount(r.responses_4xx)),
           h('td', { class: 'num' }, fmtCount(r.requests))))))),
       h('div', { class: 'legend' }, h('span', null, h('i', { style: { background: M.e5 } }), 'Server errors (5xx)'), h('span', null, h('i', { style: { background: M.e4 } }), 'Client errors (4xx)')),
-      h('p', { class: 'note' }, `Up to 20 paths, static files and background requests included${routes.length >= 20 ? '; more paths failed than are listed' : ''}. `,
+      h('p', { class: 'note' }, `Up to 20 paths, static files and background requests included${more ? '; more paths failed than are listed' : ''}. `,
         'These are audience requests: an operational-only host\'s errors are under ', h('a', { href: link('traffic', params, { view: 'operational' }) }, 'Traffic › Operational'), '.'));
   }
 
@@ -1259,7 +1260,7 @@
         h('article', { class: 'card panel' }, panelHead('◎', 'Browsers'), bars(t.audience.browsers), h('div', { class: 'eyebrow section-gap' }, 'Operating systems'),
           bars(t.audience.operating_systems), h('div', { class: 'eyebrow section-gap' }, 'Countries'), bars(t.audience.countries),
           h('p', { class: 'note' }, 'Browsers only, in coarse families.'))),
-      failingCard(params, t.top_failing_routes),
+      failingCard(params, t.top_failing_routes, t.status_classes),
       h('article', { class: 'card panel' }, panelHead('▤', 'Top pages and routes'), routesTable(params, t.top_routes)),
       side === 'origin' ? null : edge,
       h('p', { class: 'note' }, 'These are the audience figures: requests Tide counts, excluded ones left out. ', h('a', { href: link('traffic', params, { view: 'operational' }) }, 'Operational'),

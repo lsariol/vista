@@ -459,7 +459,7 @@ type TideTraffic struct {
 	Bytes      TideBytes        `json:"response_bytes"`
 	Audience   TideAudience     `json:"audience"`
 	Routes     []TideRoute      `json:"top_routes"`
-	Failing    []TideRoute      `json:"top_failing_routes"` // most 5xx, then most 4xx; absent before Tide v0.1.4
+	Failing    []TideRoute      `json:"top_failing_routes"` // most 5xx, then most 4xx; null before Tide v0.1.4
 	Edge       *TideEdge        `json:"edge"`               // null while the edge source is off
 }
 
@@ -500,8 +500,8 @@ type TideRoute struct {
 	Route     *string `json:"route"` // a hint at the route pattern; the path is what was asked for
 	Requests  int64   `json:"requests"`
 	PageViews int64   `json:"page_views"`
-	Errors4xx int64   `json:"responses_4xx"` // requests whose client got a 4xx
-	Errors5xx int64   `json:"responses_5xx"` // requests whose client got a 5xx
+	Errors4xx *int64  `json:"responses_4xx"` // requests whose client got a 4xx; absent before Tide v0.1.4: unknown, not zero
+	Errors5xx *int64  `json:"responses_5xx"` // requests whose client got a 5xx; absent before Tide v0.1.4: unknown, not zero
 }
 
 // TideEdge is Cloudflare's estimate in full: sampled, cached requests included, never added to the origin's.

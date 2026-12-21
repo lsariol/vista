@@ -301,7 +301,7 @@ type tHost struct {
 var tEdgeHosts = []tHost{
 	{"www.mobasity.test", "mobasity", true, 60}, {"lucassariol.test", "lucassariol", true, 25}, {"lys.test", "lys", true, 20},
 	{"rill.test", "rill", true, 35}, {"vista.mobasity.test", "vista", false, 8}, {"old.mobasity.test", "", false, 3},
-	{"plop.test", "plop", false, 5},
+	{"plop.test", "plop", false, 5}, {"admin.rill.test", "rill", false, 4}, {"status.mobasity.test", "status", false, 4},
 }
 
 // The edge's history: Tide's own estimates from edgeDetailedFrom; hours before it imported from Sonar, with a gap Sonar didn't record.
