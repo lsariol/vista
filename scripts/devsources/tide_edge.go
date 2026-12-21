@@ -185,27 +185,15 @@ func agentStats(a tAgent, f tFilter) map[string]any {
 
 // agentRest is the paths, statuses, projects and trend of automated requests in a filter.
 func agentRest(f tFilter) (paths, statuses, projects []map[string]any, trend []map[string]any) {
-	routes := map[string]map[string]any{}
 	st, pr := map[string]int64{}, map[string]int64{}
 	for _, e := range tData.events {
 		if e.kind != "http" || classOf(e) != "automated" || !f.in(e) {
 			continue
 		}
-		k := e.host + e.path
-		if routes[k] == nil {
-			routes[k] = map[string]any{"project": e.project, "host": e.host, "path": e.path, "requests": int64(0), "page_views": int64(0)}
-		}
-		routes[k]["requests"] = routes[k]["requests"].(int64) + 1
 		st[statusClass(e.status)]++
 		pr[e.project]++
 	}
-	for _, v := range routes {
-		paths = append(paths, v)
-	}
-	sort.Slice(paths, func(i, j int) bool { return paths[i]["requests"].(int64) > paths[j]["requests"].(int64) })
-	if len(paths) > 20 {
-		paths = paths[:20]
-	}
+	paths, _ = routeStats(f, func(e tEvent) bool { return classOf(e) == "automated" })
 	step := bucketStep(f.bucket)
 	for t := f.from.Truncate(step); t.Before(f.to) && len(trend) < 800; t = t.Add(step) {
 		end := t.Add(step)
@@ -312,7 +300,7 @@ type tHost struct {
 
 var tEdgeHosts = []tHost{
 	{"www.mobasity.test", "mobasity", true, 60}, {"lucassariol.test", "lucassariol", true, 25}, {"lys.test", "lys", true, 20},
-	{"rill.test", "rill", true, 35}, {"vista.mobasity.test", "", false, 8}, {"old.mobasity.test", "", false, 3},
+	{"rill.test", "rill", true, 35}, {"vista.mobasity.test", "vista", false, 8}, {"old.mobasity.test", "", false, 3},
 	{"plop.test", "plop", false, 5},
 }
 
@@ -392,8 +380,8 @@ func edgeHour(h tHost, hour, now time.Time) edgeVals {
 	if h.host == "old.mobasity.test" {
 		return v // retired before Tide's own estimates began
 	}
-	if h.project == "" {
-		v.excluded, v.exclHost = n, n // a private host the settings exclude
+	if h.project == "" || tOperational[h.host] {
+		v.excluded, v.exclHost = n, n // an operational-only host, out of the audience figures
 	} else {
 		v.included = n
 		v.exclUA, v.exclPath = 4, 1 // monitors and health checks
@@ -740,7 +728,11 @@ func tHostsAnswer(r *http.Request, f tFilter) (any, error) {
 		}
 		total.add(a.edge)
 		var points []map[string]any = a.points
-		out = append(out, map[string]any{"host": h.host, "project": nullable(h.project), "edge": edgeOrNil(a.edge), "origin": origin, "trend": orEmpty(points),
+		var policy any // null: no project owns the hostname
+		if h.project != "" {
+			policy = map[bool]string{true: "operational-only", false: "audience"}[tOperational[h.host]]
+		}
+		out = append(out, map[string]any{"host": h.host, "project": nullable(h.project), "analytics": policy, "edge": edgeOrNil(a.edge), "origin": origin, "trend": orEmpty(points),
 			"_edge": a.edge.requests(), "_origin": a.origin.included + a.origin.excluded})
 	}
 	sort.SliceStable(out, func(i, j int) bool {

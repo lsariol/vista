@@ -498,7 +498,7 @@ func sourceViews(in Inputs) []SourceView {
 	}
 	if in.TideStatus != nil && in.TideCurrent {
 		for _, a := range in.TideStatus.Attention {
-			tide = append(tide, Attention{Level: "warn", Title: "Tide: " + a, Source: "Tide", Link: "#/analytics/collection"})
+			tide = append(tide, tideAttention(a))
 		}
 	}
 	reports := map[string]struct {
@@ -526,6 +526,14 @@ func sourceViews(in Inputs) []SourceView {
 		out = append(out, v)
 	}
 	return out
+}
+
+// tideAttention is one line of Tide's attention list; a "sonar: " line is a label Tide couldn't use, like Sonar's own configuration warnings.
+func tideAttention(line string) Attention {
+	if w, ok := strings.CutPrefix(line, "sonar: "); ok {
+		return Attention{Level: "info", Title: "Tide, project metadata from Sonar: " + w, Source: "Tide", Link: "#/analytics/collection"}
+	}
+	return Attention{Level: "warn", Title: "Tide: " + line, Source: "Tide", Link: "#/analytics/collection"}
 }
 
 // conditionAttention is one of Sonar's conditions on the attention list.

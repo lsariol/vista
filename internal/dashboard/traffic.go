@@ -25,8 +25,9 @@ type TrafficHost struct {
 	Project     *string                `json:"project"`
 	TideProject *string                `json:"tide_project"`
 	TideName    *string                `json:"tide_project_name"`
-	Edge        *source.TideHostEdge   `json:"edge"`   // nil: no edge figures cover the range
-	Origin      *source.TideHostOrigin `json:"origin"` // nil: Tide has never read a request line for the host
+	Analytics   *string                `json:"analytics"` // audience or operational-only, Tide's policy for it now; nil without an owner
+	Edge        *source.TideHostEdge   `json:"edge"`      // nil: no edge figures cover the range
+	Origin      *source.TideHostOrigin `json:"origin"`    // nil: Tide has never read a request line for the host
 	// Per bucket, in Buckets' order: zero where the bucket is covered and had no traffic, nil where it isn't covered.
 	EdgeTrend   []*int64 `json:"edge_trend,omitempty"`
 	OriginTrend []*int64 `json:"origin_trend,omitempty"`
@@ -50,7 +51,8 @@ func buildTraffic(r string, env *source.TideEnvelope[source.TideHosts], projects
 	for _, p := range projects {
 		vista[p] = true
 	}
-	// A Tide project is a Vista project when its ID or one of its aliases (the compose project names) is a Vista project's name.
+	// A Tide project is a Vista project when its ID or one of its aliases (the compose project names) is a Vista project's name;
+	// a project Tide made from Sonar's labels has the compose name as its ID. Every host's project is in the answer's projects.
 	byTide := map[string]source.TideHostProject{}
 	match := map[string]string{}
 	for _, p := range d.Projects {
@@ -63,12 +65,10 @@ func buildTraffic(r string, env *source.TideEnvelope[source.TideHosts], projects
 		}
 	}
 	for _, h := range d.Hosts {
-		row := TrafficHost{Host: h.Host, TideProject: h.Project, Edge: h.Edge, Origin: h.Origin}
+		row := TrafficHost{Host: h.Host, TideProject: h.Project, Analytics: h.Analytics, Edge: h.Edge, Origin: h.Origin}
 		if h.Project != nil {
 			if name, ok := match[*h.Project]; ok {
 				row.Project = &name
-			} else if vista[*h.Project] {
-				row.Project = h.Project
 			}
 			if p, ok := byTide[*h.Project]; ok && p.Name != "" {
 				row.TideName = &p.Name

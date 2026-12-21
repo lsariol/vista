@@ -60,7 +60,17 @@ func TestTideStandIn(t *testing.T) {
 	check("/v1/sessions/"+detail.Data.Sessions[0].ID, func(p string, b []byte) { strict[source.TideEnvelope[source.TideSessionDetail]](t, p, b) })
 	check("/v1/overview?from="+from, func(p string, b []byte) { strict[source.TideEnvelope[source.TideOverview]](t, p, b) })
 	check("/v1/overview?bucket=hour", func(p string, b []byte) { strict[source.TideEnvelope[source.TideOverview]](t, p, b) })
-	check("/v1/traffic", func(p string, b []byte) { strict[source.TideEnvelope[source.TideTraffic]](t, p, b) })
+	var traffic source.TideEnvelope[source.TideTraffic]
+	check("/v1/traffic?from="+from, func(p string, b []byte) { traffic = strict[source.TideEnvelope[source.TideTraffic]](t, p, b) })
+	f := traffic.Data.Failing
+	if len(f) == 0 || f[0].Errors5xx == 0 {
+		t.Fatalf("failing paths: %+v", f)
+	}
+	for i := 1; i < len(f); i++ {
+		if a, b := f[i-1], f[i]; a.Errors5xx < b.Errors5xx || a.Errors5xx == b.Errors5xx && a.Errors4xx < b.Errors4xx || b.Errors4xx+b.Errors5xx == 0 {
+			t.Errorf("failing paths out of order at %d: %+v", i, f)
+		}
+	}
 	check("/v1/projects", func(p string, b []byte) { strict[source.TideEnvelope[[]source.TideProjectSummary]](t, p, b) })
 	check("/v1/traffic?traffic=automated&verification=verified", func(p string, b []byte) { strict[source.TideEnvelope[source.TideTraffic]](t, p, b) })
 	check("/v1/projects/mobasity-web", func(p string, b []byte) { strict[source.TideEnvelope[source.TideProjectDetail]](t, p, b) })
@@ -75,6 +85,18 @@ func TestTideStandIn(t *testing.T) {
 	check("/v1/sessions?traffic=automated&agent=gptbot&from="+from, func(p string, b []byte) { strict[source.TideEnvelope[source.TideList[source.TideSession]]](t, p, b) })
 	check("/v1/status", func(p string, b []byte) { strict[source.TideEnvelope[source.TideStatus]](t, p, b) })
 	check("/v1/sources", func(p string, b []byte) { strict[source.TideEnvelope[[]source.TideSourceStatus]](t, p, b) })
+	t.Setenv("DEVSOURCES_TIDE", "partial")
+	check("/v1/status", func(p string, b []byte) {
+		st := strict[source.TideEnvelope[source.TideStatus]](t, p, b).Data
+		found := false
+		for _, x := range st.Sources {
+			found = found || x.Source == "sonar" && x.Capability == "reference" && x.Runtime != nil && len(x.Runtime.Warnings) == 1
+		}
+		if !found || len(st.Attention) != 2 || !strings.HasPrefix(st.Attention[1], "sonar: ") {
+			t.Errorf("Sonar's project list and its warning: %+v", st.Attention)
+		}
+	})
+	t.Setenv("DEVSOURCES_TIDE", "")
 	check("/v1/storage", func(p string, b []byte) { strict[source.TideEnvelope[source.TideStorage]](t, p, b) })
 	// Addresses only in visitor detail.
 	for _, p := range []string{"/v1/visitors", "/v1/events", "/v1/sessions", "/v1/overview", "/v1/agents", "/v1/agents/gptbot", "/v1/hosts"} {
@@ -120,10 +142,14 @@ func TestTideStandInHosts(t *testing.T) {
 	for _, x := range d.Hosts {
 		byHost[x.Host] = x
 	}
-	if x := byHost["vista.mobasity.test"]; x.Project != nil || x.Origin != nil || x.Edge == nil {
+	if x := byHost["vista.mobasity.test"]; x.Project == nil || *x.Project != "vista" || x.Analytics == nil || *x.Analytics != "operational-only" ||
+		x.Origin != nil || x.Edge == nil || x.Edge.Included != 0 {
+		t.Errorf("an operational-only host, its project from Sonar's labels: %+v", x)
+	}
+	if x := byHost["old.mobasity.test"]; x.Project != nil || x.Analytics != nil {
 		t.Errorf("unattributed host: %+v", x)
 	}
-	if x := byHost["www.mobasity.test"]; x.Project == nil || *x.Project != "mobasity" || x.Origin == nil {
+	if x := byHost["www.mobasity.test"]; x.Project == nil || *x.Project != "mobasity" || x.Origin == nil || x.Analytics == nil || *x.Analytics != "audience" {
 		t.Errorf("attributed host: %+v", x)
 	}
 	for _, x := range d.Hosts {
@@ -137,7 +163,7 @@ func TestTideStandInHosts(t *testing.T) {
 		t.Errorf("projects: %+v", d.Projects)
 	}
 	for _, p := range d.Projects {
-		if unlogged := p.ID == "plop"; (p.Origin == nil) != unlogged || p.Edge == nil {
+		if unlogged := p.ID == "plop" || p.ID == "vista"; (p.Origin == nil) != unlogged || p.Edge == nil {
 			t.Errorf("project %s: origin %+v, edge %+v", p.ID, p.Origin, p.Edge)
 		}
 	}

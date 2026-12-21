@@ -47,8 +47,24 @@ func TestTrafficNamesHostsByVistaProjects(t *testing.T) {
 	if h := by["status.example.com"]; h.Project != nil || h.TideProject == nil || *h.TideProject != "status-site" {
 		t.Errorf("a Tide project Vista doesn't know keeps Tide's ID only: %+v", h)
 	}
-	if h := by["unknown.example.org"]; h.Project != nil || h.TideProject != nil || h.Edge == nil {
-		t.Errorf("an unattributed host stays listed: %+v", h)
+	if h := by["unknown.example.org"]; h.Project != nil || h.TideProject != nil || h.Edge == nil || h.Analytics != nil {
+		t.Errorf("an unattributed host stays listed, with no policy: %+v", h)
+	}
+	if h := by["www.example.com"]; h.Analytics == nil || *h.Analytics != "audience" {
+		t.Errorf("a host keeps Tide's policy: %+v", h)
+	}
+}
+
+// TestTrafficKeepsOperationalHosts keeps an operational-only host, and its project from Sonar's labels, matched by ID.
+func TestTrafficKeepsOperationalHosts(t *testing.T) {
+	env := hostsFixture(t)
+	env.Data.Hosts = append(env.Data.Hosts, source.TideHostTraffic{Host: "vista.example.com", Project: ptr("vista"), Analytics: ptr("operational-only"),
+		Edge: &source.TideHostEdge{Requests: 40, Excluded: 40}})
+	env.Data.Projects = append(env.Data.Projects, source.TideHostProject{ID: "vista", Name: "vista", Aliases: []string{}, Hosts: []string{"vista.example.com"}})
+	tr := buildTraffic("24h", env, []string{"vista"})
+	h := tr.Hosts[len(tr.Hosts)-1]
+	if h.Project == nil || *h.Project != "vista" || h.Analytics == nil || *h.Analytics != "operational-only" {
+		t.Errorf("operational host: %+v", h)
 	}
 }
 
