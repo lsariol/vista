@@ -934,6 +934,30 @@
   const panelHead = (ico, title, extra) => h('div', { class: 'panel-head' },
     h('div', { class: 'panel-title' }, iconFor(ico), title), extra || null);
 
+  // staleOf is the older answers the Overview's fields come from, if any.
+  const staleOf = (o, ...fields) => fields.map((f) => o.stale && o.stale[f]).filter(Boolean);
+  // staleSources is the older answers among an answer's own source states.
+  const staleSources = (sources) => (sources || []).filter((x) => x && x.state === 'stale' && x.last_ok).map((x) => ({ source: x.name, since: x.last_ok }));
+  // staleTag says what's shown is a source's older answer, and from when; null when nothing is.
+  function staleTag(answers) {
+    if (!answers.length) return null;
+    const oldest = answers.reduce((a, b) => (Date.parse(b.since) < Date.parse(a.since) ? b : a));
+    const names = [...new Set(answers.map((x) => x.source))];
+    return h('span', { class: 'stale-tag', title: `${names.join(' and ')} ${names.length === 1 ? 'isn\'t' : 'aren\'t'} answering, so this is from ${fmtFull(oldest.since)}. Vista tries again shortly.` },
+      badge('stale', `Stale, from ${fmtTime(oldest.since)}`));
+  }
+  // marked adds a stale tag to a card's heading, or under a tile's figure.
+  function marked(card, answers) {
+    const tag = staleTag(answers);
+    if (tag && card) (card.querySelector('.panel-head, .kpi-sub') || card).append(tag);
+    return card;
+  }
+  // markTiles marks each tile in a row by the Overview field it shows, in order.
+  function markTiles(grid, o, fields) {
+    fields.forEach((f, i) => marked(grid.children[i], staleOf(o, f)));
+    return grid;
+  }
+
   // bar is a labelled meter; pct is of the whole track.
   function meter(label, pct, value, color) {
     const cls = !color ? (pct > 90 ? 'bad' : pct > 75 ? 'warn' : '') : '';
@@ -1138,17 +1162,18 @@
         sparkArea(net.series ? net.series.points.map((p) => (p.minutes ? (p.rx_bytes + p.tx_bytes) / (p.minutes * 60) : null)) : [], COLORS.cpu, line), '#/spark'),
       tile(`Errors, ${shortRange(state.range)}`, 'errors', errs ? h('span', { class: errs.error ? 'red' : '' }, fmtCount(errs.error)) : '—',
         errs ? `${plural(errs.warn, 'warning', 'warnings')}, from Blackbox` : 'Blackbox can\'t be read', null, hashFor('logs', { level: 'error', range: state.range })));
+    markTiles(tiles, o, ['projects', 'host', 'host', 'host', 'host', 'errors']);
 
     return [
       heading(page),
       healthBanner(o),
       tiles,
       h('div', { class: 'grid split' },
-        h('article', { class: 'card panel' }, panelHead('〽', h('span', null, 'Host resources ', h('span', { class: 'sub' }, rangeLabel(host.range))), h('a', { href: '#/spark' }, 'Spark')),
-          hostChart(host, { height: 230 })),
-        topContainersCard(o.containers, cores)),
-      h('div', { class: 'grid split' }, recentActivityCard(act, o), attentionCard(o)),
-      containersCard(o.containers, cores),
+        marked(h('article', { class: 'card panel' }, panelHead('〽', h('span', null, 'Host resources ', h('span', { class: 'sub' }, rangeLabel(host.range))), h('a', { href: '#/spark' }, 'Spark')),
+          hostChart(host, { height: 230 })), staleOf(o, 'host')),
+        marked(topContainersCard(o.containers, cores), staleOf(o, 'containers'))),
+      h('div', { class: 'grid split' }, marked(recentActivityCard(act, o), staleSources(act.value && act.value.sources)), attentionCard(o)),
+      marked(containersCard(o.containers, cores), staleOf(o, 'containers')),
       h('div', { class: 'footer-note' },
         h('span', null, 'States, the server and containers come from Sonar; errors and logs from Blackbox; deploys from Lighthouse. Anything a source can\'t say is shown as unknown or “—”, never as zero or healthy.'),
         h('a', { href: '#/sources' }, 'Sources')),
@@ -1454,19 +1479,21 @@
     return [
       heading(page),
       problemBanner(o.attention),
-      h('div', { class: 'grid g4' },
+      markTiles(h('div', { class: 'grid g4' },
         tile('Projects', 'box', fmtCount(t.total), `${plural(apps, 'application', 'applications')} · ${t.total - apps} infrastructure`),
         tile('Healthy', 'check', t.total ? h('span', null, fmtCount(t.healthy), h('span', { class: 'muted' }, ` / ${t.total}`)) : '—',
           t.total ? (others.length ? others.join(' · ') : 'Every project healthy') : 'Sonar can\'t be read', t.total ? progress(t) : null),
         tile('Publicly checked', 'globe', fmtCount(checked), `${o.projects.length - checked} known by their containers only`),
         tile(`Projects with errors, ${shortRange(state.range)}`, 'errors', blackbox ? h('span', { class: withErrors.length ? 'red' : '' }, fmtCount(withErrors.length)) : '—',
           blackbox ? `${plural(errorLines, 'error line', 'error lines')} in all` : 'Blackbox can\'t be read', null, hashFor('logs', { level: 'error', range: state.range }))),
-      h('article', { class: 'card panel grid' },
+        o, ['projects', 'projects', 'projects', 'errors']),
+      marked(h('article', { class: 'card panel grid' },
         panelHead('◇', h('span', null, 'All projects ', count)),
         h('div', { class: 'toolbar' }, search, typeSel, statusSel),
         tableHost,
         h('div', { class: 'panel-foot' }, 'Public check means Sonar checks the project\'s public address; containers only means it only knows the containers are running. ',
           'Uptime leaves out time nobody observed; the share observed is under it. Select a heading to sort, or a project for its detail.')),
+        staleOf(o, 'projects', 'errors', 'deploys')),
     ];
   }
 
@@ -1523,7 +1550,9 @@
         b.setAttribute('aria-selected', String(on));
         b.tabIndex = on ? 0 : -1;
       }
-      put(content, drawerTab(id, p, o));
+      const fields = { overview: ['projects', 'containers', 'errors'], resources: ['containers'], deploys: ['deploys'], logs: ['errors'], traffic: ['traffic'] }[id] || [];
+      const tag = staleTag(staleOf(o, ...fields));
+      put(content, tag ? h('div', { class: 'stale-line' }, tag, ' Some of this is a source\'s last answer.') : null, drawerTab(id, p, o));
       forgetCharts();
     };
     put($('#drawerTabs'), ...DRAWER_TABS.map(([id, label]) => h('button', { type: 'button', role: 'tab', id: `dtab-${id}`, 'data-tab': id, 'aria-controls': 'drawerContent',
@@ -1851,7 +1880,7 @@
   // renderSpark is the Spark page.
   async function renderSpark({ page, signal }) {
     const [o, logs] = await Promise.all([loadOverview({ signal }), api('/api/v1/log-sources', { signal })
-      .then((r) => ({ list: r.sources, err: r.source && r.source.state !== 'ok' && !r.sources.length ? r.source.detail : null }), (e) => ({ list: [], err: e.message }))]);
+      .then((r) => ({ list: r.sources, err: r.source && r.source.state !== 'ok' && !r.sources.length ? r.source.detail : null, stale: staleSources([r.source]) }), (e) => ({ list: [], err: e.message, stale: [] }))]);
     const n = o.host.now, cores = coreCount(o), pts = o.host.points, db = o.databases;
     const line = `Line: ${rangeLabel(o.host.range).toLowerCase()}`;
     const infraProjects = o.projects.filter((p) => p.infrastructure);
@@ -1859,7 +1888,7 @@
     return [
       heading(page),
       sparkBanner(o.spark, n),
-      h('div', { class: 'grid g5' },
+      markTiles(h('div', { class: 'grid g5' },
         tile('CPU', 'cpu', n ? fmtPct(n.cpu_pct) : '—', n && cores && isNum(n.cpu_pct) ? `${(n.cpu_pct / 100 * cores).toFixed(1)} of ${cores} cores busy` : '',
           sparkArea(pts.map((p) => (p.cpu_pct ? p.cpu_pct.avg : null)), COLORS.cpu, line)),
         tile('Memory', 'memory', n && n.memory_total ? fmtPct(n.memory_used_pct) : '—', n && n.memory_total ? `${fmtBytes(n.memory_used)} of ${fmtBytes(n.memory_total)}` : '',
@@ -1869,18 +1898,19 @@
           n ? `1 min · 5 min ${n.load5.toFixed(2)} · 15 min ${n.load15.toFixed(2)}` : ''),
         tile('Database connections', 'disk', db ? h('span', null, fmtCount(db.connections), h('span', { class: 'muted' }, ` / ${db.max_connections}`)) : '—',
           db ? `${plural(db.databases.length, 'database', 'databases')} on sparkdb` : 'Sonar hasn\'t read sparkdb')),
+        o, ['host', 'host', 'host', 'host', 'databases']),
       h('div', { class: 'grid split' },
-        h('article', { class: 'card panel' },
+        marked(h('article', { class: 'card panel' },
           panelHead('〽', h('span', null, 'CPU, memory and disk ', h('span', { class: 'sub' }, `${rangeLabel(o.host.range)} · the shading is the range of one-minute averages`))),
-          hostChart(o.host, { height: 250, band: true })),
-        serverCard(o.host, o.containers, o.spark)),
-      h('div', { class: 'grid split' }, networkCard(o.host), diskCard(o.host, o.disk, o.logs)),
-      h('div', { class: 'grid split-reverse' }, databasesCard(db), diskByProjectCard(o.disk)),
-      projectsTable(infraProjects, { title: 'Infrastructure services', id: 'infra',
+          hostChart(o.host, { height: 250, band: true })), staleOf(o, 'host')),
+        marked(serverCard(o.host, o.containers, o.spark), staleOf(o, 'host', 'containers'))),
+      h('div', { class: 'grid split' }, marked(networkCard(o.host), staleOf(o, 'host')), marked(diskCard(o.host, o.disk, o.logs), staleOf(o, 'host', 'disk', 'logs'))),
+      h('div', { class: 'grid split-reverse' }, marked(databasesCard(db), staleOf(o, 'databases')), marked(diskByProjectCard(o.disk), staleOf(o, 'disk'))),
+      marked(projectsTable(infraProjects, { title: 'Infrastructure services', id: 'infra',
         foot: unreported.length ? h('div', { class: 'panel-foot' }, `Not reported by Sonar yet: ${unreported.map((i) => i.name).join(', ')}. As Sonar reports them; Vista runs no checks of its own.`)
-          : h('div', { class: 'panel-foot' }, 'As Sonar reports them. Vista runs no checks of its own.') }),
-      h('div', { class: 'grid split-reverse' }, trafficSummaryCard(o.traffic, o.sources), logsCard(o.logs)),
-      logVolumeCard(logs.list, logs.err),
+          : h('div', { class: 'panel-foot' }, 'As Sonar reports them. Vista runs no checks of its own.') }), staleOf(o, 'projects')),
+      h('div', { class: 'grid split-reverse' }, marked(trafficSummaryCard(o.traffic, o.sources), staleOf(o, 'traffic')), marked(logsCard(o.logs), staleOf(o, 'logs'))),
+      marked(logVolumeCard(logs.list, logs.err), logs.stale),
     ];
   }
 
@@ -2109,13 +2139,14 @@
     const scope = filters.project ? ` in ${filters.project}` : '';
     const mine = logSources.filter((x) => !filters.project || x.project === filters.project);
     const l = state.overview && state.overview.logs;
+    const ecStale = staleSources([ec && ec.value && ec.value.source]), srcStale = staleSources([srcs.value && srcs.value.source]);
     const out = [heading(page),
       filters.range && !around ? h('div', { class: 'grid g4' },
-        tile(`Errors, ${shortRange(filters.range)}`, 'errors', errs ? h('span', { class: errs.error ? 'red' : '' }, fmtCount(errs.error)) : '—', errs ? `Error lines${scope}` : 'Blackbox can\'t be read'),
-        tile(`Warnings, ${shortRange(filters.range)}`, 'alert', errs ? fmtCount(errs.warn) : '—', errs ? `Warning lines${scope}` : ''),
-        tile('Log streams', 'layers', srcs.value ? fmtCount(mine.reduce((n, x) => n + x.open_streams, 0)) : '—', srcs.value ? `Open now, from ${plural(mine.length, 'service', 'services')}` : 'Blackbox can\'t be read'),
-        tile('Stored', 'disk', l ? fmtBytes(l.stored_bytes) : '—', l ? `of Blackbox's ${fmtBytes(l.max_bytes)} cap` : 'Not read yet', l && l.max_bytes ? storageBar(l) : null)) : null];
-    if (ec && ec.value && ec.value.errors) out.push(errorChartCard(ec.value.errors, filters.range, filters.project));
+        marked(tile(`Errors, ${shortRange(filters.range)}`, 'errors', errs ? h('span', { class: errs.error ? 'red' : '' }, fmtCount(errs.error)) : '—', errs ? `Error lines${scope}` : 'Blackbox can\'t be read'), ecStale),
+        marked(tile(`Warnings, ${shortRange(filters.range)}`, 'alert', errs ? fmtCount(errs.warn) : '—', errs ? `Warning lines${scope}` : ''), ecStale),
+        marked(tile('Log streams', 'layers', srcs.value ? fmtCount(mine.reduce((n, x) => n + x.open_streams, 0)) : '—', srcs.value ? `Open now, from ${plural(mine.length, 'service', 'services')}` : 'Blackbox can\'t be read'), srcStale),
+        marked(tile('Stored', 'disk', l ? fmtBytes(l.stored_bytes) : '—', l ? `of Blackbox's ${fmtBytes(l.max_bytes)} cap` : 'Not read yet', l && l.max_bytes ? storageBar(l) : null), staleOf(state.overview || {}, 'logs'))) : null];
+    if (ec && ec.value && ec.value.errors) out.push(marked(errorChartCard(ec.value.errors, filters.range, filters.project), ecStale));
     if (around) out.push(await contextPanel(around));
 
     const results = h('div', { class: 'logs flush-logs' });
@@ -2307,6 +2338,21 @@
     tide: { icon: 'chart', gives: 'Visitors, sessions, journeys, referrers, automated agents and request statistics, and every site\'s traffic at the edge and the origin.', link: ['#/analytics/collection', 'Collection and storage'] },
   };
 
+  // REPORTED labels what a source says about its own health, apart from whether Vista reaches it.
+  const REPORTED = {
+    ok: ['ok', 'No problems', 'Its latest answer reports no problems.'],
+    problems: ['warn', 'Problems', 'Its latest answer reports the problems listed.'],
+    unknown: ['unknown', 'Unknown', 'Vista has no current answer to judge by.'],
+    none: ['', 'Not reported', 'It reports nothing about its own health; Vista only knows whether it answers.'],
+  };
+  // reportedBadge is what a source reports about itself; nothing for one that isn't connected.
+  function reportedBadge(x) {
+    if (x.state === 'not_connected') return h('span', { class: 'muted' }, '—');
+    const [tone, text, title] = REPORTED[x.reported] || REPORTED.unknown;
+    const label = x.reported === 'problems' ? plural(x.warnings.length, 'problem', 'problems') : text;
+    return h('span', { title }, tone ? badge(tone, label) : h('span', { class: 'muted' }, label));
+  }
+
   // renderSources is the Sources page.
   async function renderSources({ page, signal }) {
     const o = await loadOverview({ signal });
@@ -2314,6 +2360,7 @@
     // Blackbox and Tide report their own version; Sonar knows the others' from their containers.
     const versions = { sonar: version('sonar'), blackbox: o.logs && o.logs.version, lighthouse: version('lighthouse'), tide: o.tide_version || version('tide') };
     const st = sourcesState(o.sources);
+    const troubled = o.sources.filter((x) => x.reported === 'problems');
     const extra = {
       sonar: () => [o.spark.collectors.length ? h('div', { class: 'chips' }, o.spark.collectors.map((c) => h('span', {
         class: `chip ${c.state === 'available' ? 'ok' : c.state === 'unsupported' ? '' : 'warn'}`,
@@ -2322,7 +2369,12 @@
     };
     return [
       heading(page),
-      st.bad.length ? banner('warn', 'alert', `${st.ok} of ${st.on} connected sources answering`, `${st.bad.map((x) => x.name).join(', ')}: Vista shows their last answer, marked stale, and live states as unknown.`)
+      st.bad.length ? banner('warn', 'alert', `${st.ok} of ${st.on} connected sources answering`, [
+        ['stale', () => 'Vista shows the last answer, marked stale where it\'s shown, and live states as unknown.'],
+        ['unavailable', (n) => `no answer yet, so what ${n === 1 ? 'it gives' : 'they give'} is shown as unavailable.`],
+      ].map(([k, text]) => { const names = st.bad.filter((x) => x.state === k).map((x) => x.name); return names.length ? `${names.join(', ')}: ${text(names.length)}` : ''; }).filter(Boolean).join(' '))
+        : troubled.length ? banner('warn', 'alert', `${troubled.map((x) => x.name).join(', ')} ${troubled.length === 1 ? 'reports' : 'report'} problems`,
+          `Every connected source is answering, but ${troubled.length === 1 ? 'this one reports' : 'these report'} problems of ${troubled.length === 1 ? 'its' : 'their'} own, listed on ${troubled.length === 1 ? 'its card' : 'their cards'}.`)
         : banner('', 'check', `${st.on} of ${st.on} connected sources answering`, st.off ? `${plural(st.off, 'source isn\'t', 'sources aren\'t')} connected, so ${st.off === 1 ? 'its' : 'their'} pages say so instead of showing figures.` : 'Every source Vista reads is answering.'),
       h('div', { class: 'grid g4 align-start' }, o.sources.map((x) => {
         const info = SOURCE_INFO[x.id] || {};
@@ -2331,7 +2383,9 @@
             h('div', null, h('h2', null, x.name), h('div', { class: 'small' }, versions[x.id] ? `Version ${versions[x.id]}` : 'Version not reported')),
             badge(x.state)),
           h('p', null, info.gives || ''),
-          kv('Status', x.detail || LABEL[x.state] || x.state),
+          kv('Connection', x.detail || LABEL[x.state] || x.state),
+          kv('Reports', reportedBadge(x)),
+          x.warnings.length ? h('div', { class: 'section' }, x.warnings.map(attnRow)) : null,
           kv('Last answer', x.last_ok ? h('span', { title: fmtFull(x.last_ok) }, ago(x.last_ok)) : x.state === 'not_connected' ? 'Not connected' : 'No answer yet'),
           kv('Checked', x.checked_at ? h('span', { title: fmtFull(x.checked_at) }, ago(x.checked_at)) : '—'),
           extra[x.id] ? extra[x.id]() : null,
@@ -2339,15 +2393,16 @@
       })),
       h('article', { class: 'card panel grid' }, panelHead('◉', 'Collection details'),
         h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
-          h('thead', null, h('tr', null, h('th', null, 'Source'), h('th', null, 'Status'), h('th', { class: 'num' }, 'Last answer'), h('th', { class: 'num' }, 'Checked'), h('th', null, 'Details'))),
+          h('thead', null, h('tr', null, h('th', null, 'Source'), h('th', null, 'Connection'), h('th', null, 'Reports'), h('th', { class: 'num' }, 'Last answer'), h('th', { class: 'num' }, 'Checked'), h('th', null, 'Details'))),
           h('tbody', null, o.sources.map((x) => h('tr', null,
-            h('td', { class: 'name-cell' }, x.name), h('td', null, badge(x.state)),
+            h('td', { class: 'name-cell' }, x.name), h('td', null, badge(x.state)), h('td', null, reportedBadge(x)),
             h('td', { class: 'num', title: x.last_ok ? fmtFull(x.last_ok) : '' }, x.last_ok ? ago(x.last_ok) : '—'),
             h('td', { class: 'num', title: x.checked_at ? fmtFull(x.checked_at) : '' }, x.checked_at ? ago(x.checked_at) : '—'),
             h('td', { class: 'muted wrap' }, x.detail || '—'))))))),
       h('ul', { class: 'notes' },
         h('li', null, 'Vista only shows what these sources report. It collects nothing itself, and holds no credentials that can change a project, deploy, restart or read a secret.'),
-        h('li', null, 'When a source stops answering, Vista keeps its last answer, marks it stale, and shows live states as unknown.')),
+        h('li', null, 'Connection is whether Vista can read a source. Reports is what the source says about its own health in its latest answer: a source can answer and still report problems.'),
+        h('li', null, 'When a source stops answering, Vista keeps its last answer, marks it stale where it\'s shown, and shows live states as unknown.')),
     ];
   }
 

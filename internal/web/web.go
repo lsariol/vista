@@ -173,10 +173,13 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	in := dashboard.Inputs{Now: s.now(), Range: rng}
 	var mu sync.Mutex
 	var states []source.Status
-	note := func(st source.Status) {
+	stale := map[string]dashboard.StaleAnswer{}
+	// note keeps a cache's status, and marks the field it fills when that's an older answer.
+	note := func(field string, st source.Status) {
 		mu.Lock()
+		defer mu.Unlock()
 		states = append(states, st)
-		mu.Unlock()
+		dashboard.NoteStale(stale, field, st)
 	}
 	parallel(
 		func() {
@@ -185,112 +188,113 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 				in.Status = &v
 			}
 			in.StatusState = st
-			note(st)
+			note("projects", st)
 		},
 		func() {
 			v, have, st := s.src.SonarHost[rng].Get(ctx)
 			if have {
 				in.History = &v
 			}
-			note(st)
+			note("host", st)
 		},
 		func() {
 			v, have, st := s.src.SonarHost["24h"].Get(ctx)
 			if have {
 				in.Day = &v
 			}
-			note(st)
+			note("", st)
 		},
 		func() {
 			v, have, st := s.src.RecentErrors.Get(ctx)
 			in.RecentErrors, in.ErrorsKnown = v, have
-			note(st)
+			note("recent_errors", st)
 		},
 		func() {
 			v, have, st := s.src.Gaps["24h"].Get(ctx)
 			in.Gaps24h, in.GapsKnown = v, have && st.State == source.OK
-			note(st)
+			note("logs", st)
 		},
 		func() {
 			v, have, st := s.src.BlackboxStatus.Get(ctx)
 			if have {
-				in.Blackbox = &v
+				in.Blackbox, in.BlackboxCurrent = &v, st.State == source.OK
 			}
-			note(st)
+			note("logs", st)
 		},
 		func() {
 			v, have, st := s.src.LighthouseProjects.Get(ctx)
 			in.Lighthouse, in.LHKnown = v, have
-			note(st)
+			note("deploys", st)
 		},
 		func() {
 			v, have, st := s.src.Deployments[rng].Get(ctx)
 			in.Deploys, in.DeploysKnown = v, have
-			note(st)
+			note("deploys", st)
 		},
 		func() {
 			v, have, st := s.src.Deployments["24h"].Get(ctx)
 			in.DayDeploys, in.DayKnown = v, have
-			note(st)
+			note("deploys", st)
 		},
 		func() {
 			v, have, st := s.src.SonarProjects.Get(ctx)
 			if have {
 				in.Projects = &v
 			}
-			note(st)
+			note("containers", st)
 		},
 		func() {
 			v, have, st := s.src.Conditions.Get(ctx)
 			if have {
 				in.Conditions, in.CondCurrent = &v, st.State == source.OK
 			}
-			note(st)
+			note("spark", st)
 		},
 		func() {
 			v, have, st := s.src.Databases.Get(ctx)
 			if have {
 				in.Databases = &v
 			}
-			note(st)
+			note("databases", st)
 		},
 		func() {
 			v, have, st := s.src.Disk.Get(ctx)
 			if have {
 				in.Disk = &v
 			}
-			note(st)
+			note("disk", st)
 		},
 		func() {
 			v, have, st := s.src.Hosts[source.HostsRange(rng)].Get(ctx)
 			if have {
 				in.Traffic = &v
 			}
-			note(st)
+			note("traffic", st)
 		},
 		func() {
 			v, have, st := s.src.ErrorCounts[rng].Get(ctx)
 			if have {
 				in.ErrorCounts = &v
 			}
-			note(st)
+			note("errors", st)
 		},
 		func() {
 			v, have, st := s.src.ErrorGroups[rng].Get(ctx)
 			if have {
 				in.ErrorGroups = &v
 			}
-			note(st)
+			note("errors", st)
 		},
 		func() {
 			v, have, st := s.src.TideStatus.Get(ctx)
 			if have {
-				in.TideVersion = v.Data.Version
+				in.TideStatus, in.TideCurrent = &v.Data, st.State == source.OK
 			}
-			note(st)
+			note("", st)
 		},
 	)
 	in.SourceStates = orderSources(states)
+	in.Stale = stale
 	s.writeJSON(w, r, http.StatusOK, dashboard.BuildOverview(in))
 }
 

@@ -412,3 +412,71 @@ func TestLogsLinkIsUTCAndEscaped(t *testing.T) {
 		t.Errorf("logsLink = %q; want %q", got, want)
 	}
 }
+
+// TestSourcesReportTheirOwnHealth keeps what a source says about itself apart from whether it answers, and lists each report once.
+func TestSourcesReportTheirOwnHealth(t *testing.T) {
+	stale := source.Status{ID: "blackbox", Name: "Blackbox", State: source.Stale}
+	cond := &source.SonarConditions{Fresh: true, State: "warning", Conditions: []source.Condition{
+		{ID: "collector", Level: "warning", Message: "Sonar can't read docker: permission denied", Since: now}}}
+	o := BuildOverview(Inputs{Now: now, StatusState: ok("sonar"), Status: status(), Conditions: cond, CondCurrent: true,
+		Blackbox:   &source.BlackboxStatus{Attention: []string{"the collector is behind"}},
+		TideStatus: &source.TideStatus{Version: "v0.1.3", Attention: []string{"blackbox/feed is degraded"}}, TideCurrent: true,
+		SourceStates: []source.Status{ok("sonar"), stale, ok("lighthouse"), ok("tide")}})
+	got := map[string]SourceView{}
+	for _, s := range o.Sources {
+		got[s.ID] = s
+	}
+	if s := got["sonar"]; s.State != source.OK || s.Reported != "problems" || len(s.Warnings) != 1 || s.Warnings[0].Title != "Sonar can't read docker: permission denied" {
+		t.Errorf("sonar = %+v", s)
+	}
+	if s := got["blackbox"]; s.State != source.Stale || s.Reported != "unknown" || len(s.Warnings) != 0 {
+		t.Errorf("a stale Blackbox's old report counts as current: %+v", s)
+	}
+	if s := got["lighthouse"]; s.Reported != "none" {
+		t.Errorf("lighthouse = %+v", s)
+	}
+	if s := got["tide"]; s.Reported != "problems" || len(s.Warnings) != 1 || s.Warnings[0].Title != "Tide: blackbox/feed is degraded" {
+		t.Errorf("tide = %+v", s)
+	}
+	n := map[string]int{}
+	for _, a := range o.Attention {
+		n[a.Title]++
+	}
+	if n["Sonar can't read docker: permission denied"] != 1 || n["Tide: blackbox/feed is degraded"] != 1 || n["Log collection: the collector is behind"] != 0 {
+		t.Errorf("attention = %+v", o.Attention)
+	}
+
+	o = BuildOverview(Inputs{Now: now, StatusState: ok("sonar"), Status: status(), Conditions: &source.SonarConditions{Fresh: true, State: "ok"}, CondCurrent: true,
+		Blackbox: &source.BlackboxStatus{}, BlackboxCurrent: true, SourceStates: []source.Status{ok("sonar"), ok("blackbox"), ok("tide")}})
+	for _, s := range o.Sources {
+		want := map[string]string{"sonar": "ok", "blackbox": "ok", "tide": "unknown"}[s.ID]
+		if s.Reported != want || s.Warnings == nil {
+			t.Errorf("%s reported %q, want %q (warnings %v)", s.ID, s.Reported, want, s.Warnings)
+		}
+	}
+}
+
+// TestNoteStaleKeepsTheOldestAnswer marks a field only for a stale cache, with the oldest of its answers.
+func TestNoteStaleKeepsTheOldestAnswer(t *testing.T) {
+	older, newer := now.Add(-time.Hour), now.Add(-time.Minute)
+	m := map[string]StaleAnswer{}
+	NoteStale(m, "errors", source.Status{Name: "Blackbox", State: source.OK, LastOK: &newer})
+	NoteStale(m, "", source.Status{Name: "Blackbox", State: source.Stale, LastOK: &older})
+	NoteStale(m, "logs", source.Status{Name: "Blackbox", State: source.Unavailable})
+	if len(m) != 0 {
+		t.Fatalf("marked = %v", m)
+	}
+	NoteStale(m, "errors", source.Status{Name: "Blackbox", State: source.Stale, LastOK: &newer})
+	NoteStale(m, "errors", source.Status{Name: "Blackbox", State: source.Stale, LastOK: &older})
+	NoteStale(m, "errors", source.Status{Name: "Blackbox", State: source.Stale, LastOK: &newer})
+	if m["errors"] != (StaleAnswer{Source: "Blackbox", Since: older}) {
+		t.Errorf("errors = %+v", m["errors"])
+	}
+	o := BuildOverview(Inputs{Now: now, Stale: m})
+	if o.Stale["errors"].Since != older {
+		t.Errorf("overview stale = %+v", o.Stale)
+	}
+	if o := BuildOverview(Inputs{Now: now}); o.Stale == nil {
+		t.Error("stale is null instead of empty")
+	}
+}

@@ -230,6 +230,8 @@ svg { flex-shrink: 0; }
 .kpi-val .muted { font-size: 17px; font-weight: 600; letter-spacing: 0; }
 .kpi-sub { min-height: 15px; margin-top: 5px; color: var(--muted); font-size: 11px; line-height: 1.4; }
 .kpi.has-spark .kpi-sub { padding-right: 40%; }
+.kpi-sub .stale-tag { display: block; margin-top: 4px; }
+.stale-line { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; color: var(--muted); font-size: 12px; }
 .kpi .spark-area { position: absolute; right: 12px; bottom: 11px; width: 38%; height: 28px; opacity: .9; }
 .kpi .progress { margin-top: auto; }
 .kpi-sub + .progress { margin-top: 10px; }

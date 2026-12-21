@@ -265,16 +265,17 @@ type LogsSummary struct {
 
 // Overview is the Overview page, and the base of Projects, Spark and Sources.
 type Overview struct {
-	GeneratedAt    time.Time          `json:"generated_at"`
-	Sources        []source.Status    `json:"sources"`
-	Spark          Spark              `json:"spark"`
-	Host           Host               `json:"host"`
-	Totals         Totals             `json:"totals"`
-	Projects       []Project          `json:"projects"`
-	Attention      []Attention        `json:"attention"`
-	Infrastructure []Infra            `json:"infrastructure"`
-	Logs           *LogsSummary       `json:"logs"`
-	RecentErrors   []source.LogRecord `json:"recent_errors"` // nil when Blackbox can't be read
+	GeneratedAt    time.Time              `json:"generated_at"`
+	Sources        []SourceView           `json:"sources"`
+	Stale          map[string]StaleAnswer `json:"stale"` // by the field it fills, such as host or traffic
+	Spark          Spark                  `json:"spark"`
+	Host           Host                   `json:"host"`
+	Totals         Totals                 `json:"totals"`
+	Projects       []Project              `json:"projects"`
+	Attention      []Attention            `json:"attention"`
+	Infrastructure []Infra                `json:"infrastructure"`
+	Logs           *LogsSummary           `json:"logs"`
+	RecentErrors   []source.LogRecord     `json:"recent_errors"` // nil when Blackbox can't be read
 
 	Containers []Container            `json:"containers"` // nil when Sonar's detail can't be read
 	Databases  *source.DatabaseServer `json:"databases"`
@@ -283,6 +284,19 @@ type Overview struct {
 	Errors     *Errors                `json:"errors"`  // nil when Blackbox can't be read
 
 	TideVersion string `json:"tide_version,omitempty"` // Tide's own, from its last status answer
+}
+
+// SourceView is a source as Vista sees it: whether it answers, and what it reports about its own health.
+type SourceView struct {
+	source.Status
+	Reported string      `json:"reported"` // ok, problems, unknown (no current answer) or none (it reports nothing about itself)
+	Warnings []Attention `json:"warnings"` // its own reports, as the attention list shows them
+}
+
+// StaleAnswer is a section shown from a source's older answer, because the source isn't answering.
+type StaleAnswer struct {
+	Source string    `json:"source"`
+	Since  time.Time `json:"since"` // when that answer was current
 }
 
 // Inputs are the sources' answers for one Overview; a nil pointer is a source with no answer.
@@ -314,15 +328,19 @@ type Inputs struct {
 	Traffic     *source.TideEnvelope[source.TideHosts] // every host's traffic over HostsRange(Range)
 	ErrorCounts *source.ErrorCounts
 	ErrorGroups *source.ErrorGroups
-	TideVersion string // from Tide's last /v1/status answer
+
+	BlackboxCurrent bool                   // Blackbox is Blackbox's latest answer
+	TideStatus      *source.TideStatus     // Tide's last /v1/status answer
+	TideCurrent     bool                   // TideStatus is Tide's latest answer
+	Stale           map[string]StaleAnswer // sections filled from an older answer
 }
 
 // BuildOverview assembles the Overview.
 func BuildOverview(in Inputs) Overview {
 	o := Overview{
 		GeneratedAt: in.Now.UTC(),
-		Sources:     mergeSources(in.SourceStates),
 		Projects:    []Project{},
+		Stale:       map[string]StaleAnswer{},
 		Attention:   []Attention{},
 	}
 
@@ -420,7 +438,12 @@ func BuildOverview(in Inputs) Overview {
 		o.Disk = in.Disk.Now
 	}
 	o.Errors = buildErrors(in.ErrorCounts, in.ErrorGroups)
-	o.TideVersion = in.TideVersion
+	if in.TideStatus != nil {
+		o.TideVersion = in.TideStatus.Version
+	}
+	for k, v := range in.Stale {
+		o.Stale[k] = v
+	}
 	if in.ErrorsKnown {
 		o.RecentErrors = in.RecentErrors
 		if o.RecentErrors == nil {
@@ -433,8 +456,86 @@ func BuildOverview(in Inputs) Overview {
 			StreamsOpen: b.StreamsOpen, StreamsRefused: b.StreamsRefused, Gaps24h: b.Gaps24h, Version: b.Version}
 	}
 	o.Spark = buildSpark(in)
+	o.Sources = sourceViews(in)
 	o.Attention = buildAttention(in, o)
 	return o
+}
+
+// NoteStale marks field as filled from an older answer when st is stale, keeping the oldest answer among its caches.
+func NoteStale(stale map[string]StaleAnswer, field string, st source.Status) {
+	if field == "" || st.State != source.Stale || st.LastOK == nil {
+		return
+	}
+	if cur, ok := stale[field]; !ok || st.LastOK.Before(cur.Since) {
+		stale[field] = StaleAnswer{Source: st.Name, Since: *st.LastOK}
+	}
+}
+
+// sourceViews adds what each source reports about itself, judged only from its latest answers.
+func sourceViews(in Inputs) []SourceView {
+	var sonar, blackbox, tide []Attention
+	sonarKnown := in.Status != nil && in.StatusState.State == source.OK
+	if sonarKnown && !in.Status.Fresh {
+		sonar = append(sonar, Attention{Level: "unknown", Title: "Sonar's measurements are out of date", Detail: "Every live state is unknown until its agent reports again.", Source: "Sonar", Link: "#/spark"})
+	}
+	if in.Conditions != nil && in.CondCurrent {
+		sonarKnown = true
+		if in.Conditions.Fresh {
+			for _, c := range in.Conditions.Conditions {
+				if c.ID == "collector" {
+					sonar = append(sonar, conditionAttention(c))
+				}
+			}
+			for _, a := range in.Conditions.Attention {
+				sonar = append(sonar, Attention{Level: "info", Title: "Sonar: " + a, Source: "Sonar", Link: "#/spark"})
+			}
+		}
+	}
+	if in.Blackbox != nil && in.BlackboxCurrent {
+		for _, a := range in.Blackbox.Attention {
+			blackbox = append(blackbox, Attention{Level: "warn", Title: "Log collection: " + a, Source: "Blackbox", Link: "#/sources"})
+		}
+	}
+	if in.TideStatus != nil && in.TideCurrent {
+		for _, a := range in.TideStatus.Attention {
+			tide = append(tide, Attention{Level: "warn", Title: "Tide: " + a, Source: "Tide", Link: "#/analytics/collection"})
+		}
+	}
+	reports := map[string]struct {
+		known    bool
+		warnings []Attention
+	}{
+		"sonar":    {sonarKnown, sonar},
+		"blackbox": {in.Blackbox != nil && in.BlackboxCurrent, blackbox},
+		"tide":     {in.TideStatus != nil && in.TideCurrent, tide},
+	}
+	merged := mergeSources(in.SourceStates)
+	out := make([]SourceView, 0, len(merged))
+	for _, s := range merged {
+		v := SourceView{Status: s, Reported: "none", Warnings: []Attention{}}
+		if r, ok := reports[s.ID]; ok {
+			switch {
+			case !r.known:
+				v.Reported = "unknown"
+			case len(r.warnings) > 0:
+				v.Reported, v.Warnings = "problems", r.warnings
+			default:
+				v.Reported = "ok"
+			}
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// conditionAttention is one of Sonar's conditions on the attention list.
+func conditionAttention(c source.Condition) Attention {
+	since := c.Since
+	level := "warn"
+	if c.Level == "critical" {
+		level = "down"
+	}
+	return Attention{Level: level, Title: c.Message, Source: "Sonar", At: &since, Link: "#/spark"}
 }
 
 // monitoring names how Sonar judges a project: an outside check or its containers.
@@ -632,8 +733,8 @@ func buildAttention(in Inputs, o Overview) []Attention {
 			add(Attention{Level: "warn", Title: src.Name + " isn't answering; older data is shown", Detail: src.Detail, Source: "Vista", At: src.LastOK, Link: "#/sources"})
 		}
 	}
-	if in.Status != nil && in.StatusState.State == source.OK && !in.Status.Fresh {
-		add(Attention{Level: "unknown", Title: "Sonar's measurements are out of date", Detail: "Every live state is unknown until its agent reports again.", Source: "Sonar", Link: "#/spark"})
+	for _, src := range o.Sources {
+		out = append(out, src.Warnings...)
 	}
 	for _, p := range o.Projects {
 		link := "#/projects/" + p.Name
@@ -678,23 +779,10 @@ func buildAttention(in Inputs, o Overview) []Attention {
 	}
 	if in.Conditions != nil && in.CondCurrent && in.Conditions.Fresh {
 		for _, c := range in.Conditions.Conditions {
-			if c.ID == "project" {
-				continue // each project's own line says it
+			if c.ID == "project" || c.ID == "collector" {
+				continue // each project's own line says it; a collector is Sonar's own report
 			}
-			since := c.Since
-			level := "warn"
-			if c.Level == "critical" {
-				level = "down"
-			}
-			add(Attention{Level: level, Title: c.Message, Source: "Sonar", At: &since, Link: "#/spark"})
-		}
-		for _, a := range in.Conditions.Attention {
-			add(Attention{Level: "info", Title: "Sonar: " + a, Source: "Sonar", Link: "#/spark"})
-		}
-	}
-	if in.Blackbox != nil {
-		for _, a := range in.Blackbox.Attention {
-			add(Attention{Level: "warn", Title: "Log collection: " + a, Source: "Blackbox", Link: "#/sources"})
+			add(conditionAttention(c))
 		}
 	}
 	if in.GapsKnown && len(in.Gaps24h) > 0 {
