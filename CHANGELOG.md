@@ -7,8 +7,8 @@ What Tide v0.1.4 adds: errors per path, hostnames kept out of the audience figur
 ### Added
 
 - Analytics › Traffic and each project's Analytics page list the top failing endpoints: the paths with the most server errors, then client errors, with both counts and the requests beside each.
-- Every list of paths shows how many of its requests were answered with a client error (4xx) or a server error (5xx).
-- A site whose project marks it operational-only is labelled so on the Spark page's traffic, in the project panel and on Analytics › Traffic › Operational. A project whose sites are all operational-only shows its audience figures as left out by design rather than as zero, and the project panel no longer asks Tide for its visitors.
+- Every list of paths shows how many of its requests were answered with a client error (4xx) or a server error (5xx). With a Tide older than v0.1.4 these counts show as unknown, not zero.
+- A site whose project marks it operational-only is labelled so on the Spark page's traffic, in the project panel and on Analytics › Traffic › Operational. A project whose sites are all operational-only shows its audience figures as left out by design rather than as zero; a project with both kinds keeps its audience figures and names its operational-only sites.
 - Collection lists the project list Tide reads from Sonar, with its state, any error and the service labels Tide couldn't use. Among what needs attention, those labels read as project metadata warnings.
 - A project's Analytics page says whether Tide knows it from its settings, from Sonar's labels or from its log lines.
 
