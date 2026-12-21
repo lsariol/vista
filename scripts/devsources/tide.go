@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// The Tide stand-in serves made-up data as Tide v0.1.3 does; DEVSOURCES_TIDE: ok, partial, cloudflare, noedge, down or hold.
+// The Tide stand-in serves made-up data as Tide v0.1.4 does; DEVSOURCES_TIDE: ok, partial, cloudflare, noedge, down or hold.
 
 // tProject is one project the stand-in counts.
 type tProject struct {
@@ -24,15 +24,21 @@ type tProject struct {
 	aliases  []string // compose project names
 	hosts    []string
 	paths    []string
+	origin   string // config, or sonar for one Tide made from Sonar's labels
 }
 
 var tProjects = []tProject{
-	{"mobasity", "Mobasity", []string{"mobasity-web"}, []string{"www.mobasity.test"}, []string{"/", "/projects", "/about", "/status", "/privacy"}},
-	{"lucassariol", "Personal site", []string{"lucassariol-web"}, []string{"lucassariol.test"}, []string{"/", "/writing", "/writing/one-server", "/now"}},
-	{"lys", "Lys", nil, []string{"lys.test"}, []string{"/", "/commands", "/invite"}},
-	{"rill", "Rill", []string{"rill-web"}, []string{"rill.test"}, []string{"/", "/download", "/changelog"}},
-	{"plop", "Plop", nil, []string{"plop.test"}, []string{"/"}},
+	{"mobasity", "Mobasity", []string{"mobasity-web"}, []string{"www.mobasity.test"}, []string{"/", "/projects", "/about", "/status", "/privacy"}, "config"},
+	{"lucassariol", "Personal site", []string{"lucassariol-web"}, []string{"lucassariol.test"}, []string{"/", "/writing", "/writing/one-server", "/now"}, "config"},
+	{"lys", "Lys", nil, []string{"lys.test"}, []string{"/", "/commands", "/invite"}, "config"},
+	{"rill", "Rill", []string{"rill-web"}, []string{"rill.test"}, []string{"/", "/download", "/changelog"}, "config"},
+	{"plop", "Plop", nil, []string{"plop.test"}, []string{"/"}, "config"},
+	// From Sonar's labels: ID and name the Compose name, its hostname operational-only.
+	{"vista", "vista", []string{"vista"}, []string{"vista.mobasity.test"}, nil, "sonar"},
 }
+
+// tOperational is the hostnames whose project's labels keep them out of the audience figures.
+var tOperational = map[string]bool{"vista.mobasity.test": true}
 
 // tLogged is the projects Tide reads request lines for: those with a host the origin logs.
 var tLogged = func() []tProject {
@@ -862,7 +868,6 @@ func named(m map[string]int64) []map[string]any {
 func tTraffic(r *http.Request, f tFilter) (any, error) {
 	methods, statuses, browsers, systems, countries := map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
 	basis := map[string]int64{"user_agent": 0, "historical": 0, "not_logged": 0, "none": 0}
-	routes := map[string]map[string]any{}
 	var bytes, samples int64
 	var durs []int64
 	c, _, _ := tCount(f)
@@ -879,14 +884,6 @@ func tTraffic(r *http.Request, f tFilter) (any, error) {
 			systems[v.os]++
 			countries[orUnknown(v.country)]++
 		}
-		key := e.host + e.path
-		if routes[key] == nil {
-			routes[key] = map[string]any{"project": e.project, "host": e.host, "path": e.path, "route": nil, "requests": int64(0), "page_views": int64(0)}
-		}
-		routes[key]["requests"] = routes[key]["requests"].(int64) + 1
-		if e.pageView && classOf(e) == "browser" {
-			routes[key]["page_views"] = routes[key]["page_views"].(int64) + 1
-		}
 		bytes += 2048
 		samples++
 		durs = append(durs, e.durMS)
@@ -898,14 +895,7 @@ func tTraffic(r *http.Request, f tFilter) (any, error) {
 		}
 		return float64(durs[min(len(durs)-1, len(durs)*p/100)])
 	}
-	var rl []map[string]any
-	for _, v := range routes {
-		rl = append(rl, v)
-	}
-	sort.Slice(rl, func(i, j int) bool { return rl[i]["requests"].(int64) > rl[j]["requests"].(int64) })
-	if len(rl) > 20 {
-		rl = rl[:20]
-	}
+	top, failing := routeStats(f, func(tEvent) bool { return true })
 	var origin any
 	if samples > 0 {
 		origin = bytes
@@ -917,12 +907,65 @@ func tTraffic(r *http.Request, f tFilter) (any, error) {
 	return map[string]any{
 		"buckets": tBuckets(f), "methods": named(methods), "status_classes": named(statuses),
 		"traffic_classes": c.classes, "classification_basis": basis, "exclusions": exclusions,
-		"origin_latency_ms": map[string]any{"samples": samples, "p50": pct(50), "p95": pct(95), "p99": pct(99)},
-		"response_bytes":    map[string]any{"origin_observed": origin, "origin_samples": samples},
-		"audience":          map[string]any{"browsers": named(browsers), "operating_systems": named(systems), "countries": named(countries)},
-		"top_routes":        orEmpty(rl),
-		"edge":              edgeFull(f),
+		"origin_latency_ms":  map[string]any{"samples": samples, "p50": pct(50), "p95": pct(95), "p99": pct(99)},
+		"response_bytes":     map[string]any{"origin_observed": origin, "origin_samples": samples},
+		"audience":           map[string]any{"browsers": named(browsers), "operating_systems": named(systems), "countries": named(countries)},
+		"top_routes":         top,
+		"top_failing_routes": failing,
+		"edge":               edgeFull(f),
 	}, nil
+}
+
+// routeStats groups the filter's requests by host and path, as Tide's RouteStats: the 20 busiest, and the 20 with most 5xx, then 4xx.
+func routeStats(f tFilter, keep func(tEvent) bool) (top, failing []map[string]any) {
+	routes := map[string]map[string]any{}
+	add := func(r map[string]any, k string) { r[k] = r[k].(int64) + 1 }
+	for _, e := range tData.events {
+		if e.kind != "http" || !f.in(e) || !keep(e) {
+			continue
+		}
+		key := e.host + e.path
+		r := routes[key]
+		if r == nil {
+			r = map[string]any{"project": e.project, "host": e.host, "path": e.path, "route": nil,
+				"requests": int64(0), "page_views": int64(0), "responses_4xx": int64(0), "responses_5xx": int64(0)}
+			routes[key] = r
+		}
+		add(r, "requests")
+		if e.pageView && classOf(e) == "browser" {
+			add(r, "page_views")
+		}
+		switch {
+		case e.status >= 500:
+			add(r, "responses_5xx")
+		case e.status >= 400:
+			add(r, "responses_4xx")
+		}
+	}
+	n := func(r map[string]any, k string) int64 { return r[k].(int64) }
+	for _, r := range routes {
+		top = append(top, r)
+		if n(r, "responses_4xx")+n(r, "responses_5xx") > 0 {
+			failing = append(failing, r)
+		}
+	}
+	sort.Slice(top, func(i, j int) bool {
+		if n(top[i], "requests") != n(top[j], "requests") {
+			return n(top[i], "requests") > n(top[j], "requests")
+		}
+		return top[i]["host"].(string)+top[i]["path"].(string) < top[j]["host"].(string)+top[j]["path"].(string)
+	})
+	sort.Slice(failing, func(i, j int) bool {
+		a, b := failing[i], failing[j]
+		if n(a, "responses_5xx") != n(b, "responses_5xx") {
+			return n(a, "responses_5xx") > n(b, "responses_5xx")
+		}
+		if n(a, "responses_4xx") != n(b, "responses_4xx") {
+			return n(a, "responses_4xx") > n(b, "responses_4xx")
+		}
+		return a["host"].(string)+a["path"].(string) < b["host"].(string)+b["path"].(string)
+	})
+	return orEmpty(top[:min(len(top), 20)]), orEmpty(failing[:min(len(failing), 20)])
 }
 
 // basisOf is how an event's client was classified.
@@ -956,7 +999,7 @@ func orEmpty(v []map[string]any) []map[string]any {
 
 // projectJSON is a project as Tide lists it.
 func projectJSON(p tProject) map[string]any {
-	return map[string]any{"id": p.id, "name": p.name, "origin": "config", "aliases": orStrings(p.aliases), "hosts": p.hosts,
+	return map[string]any{"id": p.id, "name": p.name, "origin": p.origin, "aliases": orStrings(p.aliases), "hosts": p.hosts,
 		"services": []string{"site"}, "created_at": tData.start, "instrumentation": instrumentation(p)}
 }
 
@@ -1394,6 +1437,22 @@ func tSourceStatus() []map[string]any {
 		"last_success_at": tData.start.Add(4 * 24 * time.Hour), "last_attempt_at": tData.start.Add(4 * 24 * time.Hour), "last_error_at": nil, "last_error": "",
 		"consecutive_failures": 0, "last_batch_ms": 40, "newest_event_at": nil, "seconds_since_newest_event": nil, "durable": zero, "runtime": nil}
 	out = append(out, hist)
+	// Sonar's project list: hostnames and policies from labels; a label it couldn't use is a warning while Tide is partial.
+	meta := map[string]any{"source": "sonar", "partition": "projects", "capability": "reference", "state": "ok",
+		"note": "project hostnames and analytics policies, from each service's labels", "epoch": nil, "coverage": "loaded",
+		"window_end": now.Add(-2 * time.Minute), "position_at": now.Add(-2 * time.Minute), "caught_up_at": now.Add(-2 * time.Minute), "delay_seconds": 0.0,
+		"backfill": nil, "last_success_at": now.Add(-90 * time.Second), "last_attempt_at": now.Add(-90 * time.Second), "last_error_at": nil, "last_error": "",
+		"consecutive_failures": 0, "last_batch_ms": 3, "newest_event_at": nil, "seconds_since_newest_event": nil, "durable": zero, "runtime": nil}
+	switch tideMode() {
+	case "partial":
+		meta["runtime"] = map[string]any{"name": "sonar", "enabled": true, "state": "running", "last_error_at": nil, "consecutive_failures": 0,
+			"last_success_at": now.Add(-90 * time.Second), "backlog": false, "last_batch_ms": 3, "received": 6, "accepted": 6, "ignored": 0, "deduplicated": 0,
+			"malformed": 0, "suppressed": 0, "failed": 0, "warnings": []string{sonarWarning}}
+	case "cloudflare":
+		meta["state"], meta["consecutive_failures"], meta["last_error_at"] = "degraded", 3, now.Add(-4*time.Minute)
+		meta["last_error"] = "Sonar: its snapshot is stale (fresh: false); keeping the last good mapping"
+	}
+	out = append(out, meta)
 	for _, l := range tLists {
 		st := map[string]any{"source": "verification", "partition": l.id, "capability": "reference", "state": "ok", "note": "published addresses of " + l.operator,
 			"epoch": nil, "coverage": "loaded", "window_end": now.Add(-3 * time.Hour), "position_at": now.Add(-3 * time.Hour), "caught_up_at": now.Add(-3 * time.Hour),
@@ -1408,13 +1467,16 @@ func tSourceStatus() []map[string]any {
 	return out
 }
 
+// sonarWarning is a label Tide couldn't use, as its Sonar source reports it.
+const sonarWarning = "typo-web/site: label com.mobasity.analytics is \"operational\", not audience or operational-only, so its hostnames keep their last known policy"
+
 // tStatus answers /v1/status.
 func tStatus(r *http.Request, f tFilter) (any, error) {
 	attention := []string{}
 	if tideMode() == "partial" {
-		attention = append(attention, "blackbox/feed is degraded: Blackbox answered 503: its database is unavailable")
+		attention = append(attention, "blackbox/feed is degraded: Blackbox answered 503: its database is unavailable", "sonar: "+sonarWarning)
 	}
-	return map[string]any{"version": "v0.1.3-dev", "started_at": tData.start.Add(44 * 24 * time.Hour), "ingesting": true, "sources": tSourceStatus(),
+	return map[string]any{"version": "v0.1.4-dev", "started_at": tData.start.Add(44 * 24 * time.Hour), "ingesting": true, "sources": tSourceStatus(),
 		"gaps_noted_24h": map[bool]int{true: 1, false: 0}[tideMode() == "partial"], "storage": map[string]any{"database_bytes": 312 << 20, "warning_level": "none"},
 		"api":       map[string]any{"requests": 1840, "errors_5xx": 0, "throttled_429": 2, "p50_ms": 3.1, "p95_ms": 18.4, "sampled_requests": 1840},
 		"attention": attention, "counter_semantics": map[string]any{"durable": "since each source's first read; they survive restarts", "runtime": "since started_at; reset on restart"},

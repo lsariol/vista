@@ -117,16 +117,22 @@
   const SOURCE_STATE = { ok: ['healthy', 'answering'], behind: ['updating', 'catching up'], degraded: ['degraded', 'failing'], stale: ['stale', 'stale'],
     unknown: ['unknown', 'never answered'], disabled: ['not_connected', 'off'] };
   const SOURCE_NAME = { blackbox: 'Blackbox log feed', cloudflare_access: 'Cloudflare Access', cloudflare_security: 'Cloudflare security events',
-    cloudflare_edge: 'Cloudflare edge estimates', verification: 'Address list' };
+    cloudflare_edge: 'Cloudflare edge estimates', verification: 'Address list', sonar: 'Project metadata from Sonar' };
   // sourceName is a collection source's readable name.
   const sourceName = (x) => SOURCE_NAME[x] || x;
-  // auxiliary says whether a partition only supports others (a history pass, an address list): it never decides coverage.
+  // attnRows is Tide's attention list; a "sonar: " line is a label Tide couldn't use, from Sonar's project list.
+  const attnRows = (list) => list.map((a) => {
+    const sonar = a.startsWith('sonar: ');
+    return h('div', { class: 'attn' }, h('i', { class: `dot ${sonar ? 'info' : 'warn'}` }), h('div', { class: 'attn-body' },
+      h('div', { class: 'attn-title' }, sonar ? `${SOURCE_NAME.sonar}: ${a.slice(7)}` : a)));
+  });
+  // auxiliary says whether a partition only supports others (a history pass, an address list, Sonar's projects): it never decides coverage.
   const auxiliary = (x) => x.capability === 'reference' || x.capability === 'backfill';
   const CLASS = { browser: 'Browsers', automated: 'Automated', other: 'Other clients', unknown: 'Unknown clients' };
   const VERIFY = { verified: 'Verified', failed: 'Failed verification', unverified: 'Unverified', unidentified: 'Unidentified' };
   const BASIS = { user_agent: 'By User-Agent', historical: 'By older, coarser rules', not_logged: 'No User-Agent logged', none: 'Not classified' };
   const EXCLUSION = { monitor: 'Monitor checks', internal_address: 'Spark\'s own address', address: 'Private addresses', user_agent: 'Configured agents',
-    path: 'Configured paths', host: 'Configured hosts', unknown: 'Stored before reasons were kept' };
+    path: 'Configured paths', host: 'Operational-only hosts', unknown: 'Stored before reasons were kept' };
 
   // collected says whether Tide collects a source at all: a disabled source's count is "not collected", never zero.
   function collected(env, src) {
@@ -423,7 +429,7 @@
       prev && prev.err ? h('p', { class: 'note t-degraded' }, `The previous period couldn't be read: ${prev.err.message}`) : null);
     const others = h('p', { class: 'note' }, 'Requests count every client at the origin; page views, visitors and sessions count browsers only. ',
       `${plural(d.requests_without_visitor, 'request', 'requests')} had no trusted address, so no visitor; `,
-      `${fmtCount(d.requests_excluded)} were excluded (monitor checks, private networks, configured agents) and aren't in these figures.`);
+      `${fmtCount(d.requests_excluded)} were excluded (monitor checks, private networks, configured agents, operational-only hosts) and aren't in these figures.`);
     return [
       coverageBox(ov, { what: 'Overview' }),
       tiles,
@@ -436,7 +442,7 @@
           h('div', { class: 'eyebrow section-gap' }, 'Other sites'), bars(d.top_referrers),
           h('p', { class: 'note' }, 'Browser sessions that arrived from a link, by the referrer they sent.')),
         edgeBriefCard(params, ov, d.edge),
-        h('article', { class: 'card panel' }, panelHead('⚠', 'Failures at the origin', h('a', { href: link('events', params, { kind: 'http' }) }, 'Events')),
+        h('article', { class: 'card panel' }, panelHead('⚠', 'Failures at the origin', h('a', { href: link('traffic', params) }, 'Failing endpoints')),
           trendChart(ov, d.trend, range, [['responses_5xx', 'Server errors', M.e5], ['responses_4xx', 'Client errors', M.e4]], { height: 150 })),
         sourceHealthCard(params, ov, st)),
     ];
@@ -551,7 +557,7 @@
           h('small', null, x.note || '', x.newest_event_at ? ` · newest event ${ago(x.newest_event_at)}` : '')), badge(sst, word));
       }),
       status ? (status.attention.length
-        ? h('div', { class: 'section' }, status.attention.map((a) => h('div', { class: 'attn' }, h('i', { class: 'dot warn' }), h('div', { class: 'attn-body' }, h('div', { class: 'attn-title' }, a)))))
+        ? h('div', { class: 'section' }, attnRows(status.attention))
         : h('div', { class: 'all-clear' }, h('i', { class: 'dot healthy' }), 'Tide reports nothing needing attention.'))
         : h('p', { class: 'note' }, st && st.err ? `Tide's status couldn't be read: ${st.err.message}` : ''));
   }
@@ -958,34 +964,70 @@
     if (hosts && hosts.value) for (const p of hosts.value.data.projects) if (p.origin === null) m.set(p.id, p);
     return m;
   }
+  // otherNames is a project's aliases, its ID left out: a project made from Sonar's labels has its Compose name as both.
+  const otherNames = (p) => p.aliases.filter((a) => a !== p.id).join(', ');
+  // ORIGIN says where Tide learned of a project: a name with no alias becomes a project from Sonar's labels.
+  const ORIGIN = { config: 'Tide\'s settings', sonar: 'Sonar\'s labels (its Compose name)', discovered: 'Its log lines' };
   const NOT_LOGGED = 'Tide has never read a request line for this project\'s sites, so its origin figures are unknown, not zero';
   // instrumentation is what a project's request lines let Tide count, as Tide v0.1.3 reports it; null when Tide doesn't say.
   const instrumentation = (p) => (p && p.instrumentation ? p.instrumentation.state : null);
   const LEGACY = 'Its request lines carry no client information, so Tide can\'t tell browsers from bots: engagement is unknown, not zero';
   const UNINSTRUMENTED = 'This site writes no request lines Tide can count, so its origin figures are unknown, not zero';
+  const OPERATIONAL = 'Operational only: its labels keep its hosts out of the audience figures, so they\'re empty by design, not zero traffic';
+
+  // operationalHosts is, per project, its hosts with traffic in the range and those its labels mark operational-only, from /v1/hosts.
+  function operationalHosts(hosts) {
+    const m = new Map();
+    if (hosts && hosts.value) {
+      for (const x of hosts.value.data.hosts) {
+        if (!x.project) continue;
+        const e = m.get(x.project) || { all: 0, ops: [] };
+        e.all++;
+        if (x.analytics === 'operational-only') e.ops.push(x.host);
+        m.set(x.project, e);
+      }
+    }
+    return m;
+  }
+  // allOperational says whether every host of a project with traffic is operational-only.
+  const allOperational = (ops, id) => { const e = ops.get(id); return !!e && e.ops.length > 0 && e.ops.length === e.all; };
+  // operationalBanner says which of a project's hosts are left out of the audience figures, and where their requests are.
+  function operationalBanner(params, id, ops) {
+    const e = ops.get(id);
+    if (!e || !e.ops.length) return null;
+    const one = e.ops.length === 1, full = e.ops.length === e.all;
+    return banner('info', 'info', full ? 'Operational only' : `${plural(e.ops.length, 'host', 'hosts')} operational only`,
+      [`Its labels mark ${e.ops.join(', ')} operational-only: Tide keeps ${one ? 'its' : 'their'} requests out of the audience figures`,
+        full ? ', so the figures here are empty by design, not zero traffic. ' : '. ',
+        'Every request is under ', h('a', { href: link('traffic', params, { view: 'operational', project: id }) }, 'Traffic › Operational'), ', as excluded.']);
+  }
 
   // viewProjects compares the projects Tide counts, marking those it never logged at the origin.
   async function viewProjects({ params, range, get }) {
     const [env, hosts] = await Promise.all([get('projects'), soft(get('hosts', { bucket: range.bucket }))]);
     V.setUpdated(env.generated_at);
     const rows = env.data;
-    const off = notLogged(hosts);
+    const off = notLogged(hosts), ops = operationalHosts(hosts);
     for (const x of rows) if (instrumentation(x.project) === 'none' && !off.has(x.project.id)) off.set(x.project.id, {});
     const legacy = (x) => instrumentation(x.project) === 'legacy';
     const total = rows.reduce((n, x) => n + x.stats.requests, 0);
     const wrap = h('div', { class: 'scroll-x' });
-    // stat is a count from the origin, or unknown for a project that isn't logged there.
-    const stat = (key, cls, browsers) => ({ num: true, sort: (x) => (off.has(x.project.id) || (browsers && legacy(x)) ? null : x.stats[key]),
-      cell: (x) => (off.has(x.project.id) || (browsers && legacy(x)) ? h('td', { class: 'num' }, h('span', { class: 'muted', title: off.has(x.project.id) ? NOT_LOGGED : LEGACY }, '—'))
+    // unknownWhy is why a project's figure isn't shown: not logged at the origin, operational only, or no client information.
+    const unknownWhy = (x, browsers) => (off.has(x.project.id) ? NOT_LOGGED : allOperational(ops, x.project.id) ? OPERATIONAL : browsers && legacy(x) ? LEGACY : '');
+    // stat is a count from the origin, or a dash with its reason.
+    const stat = (key, cls, browsers) => ({ num: true, sort: (x) => (unknownWhy(x, browsers) ? null : x.stats[key]),
+      cell: (x) => (unknownWhy(x, browsers) ? h('td', { class: 'num' }, h('span', { class: 'muted', title: unknownWhy(x, browsers) }, '—'))
         : h('td', { class: `num ${cls && cls(x) ? cls(x) : ''}` }, fmtCount(x.stats[key]))) });
     const cols = [
       { key: 'name', label: 'Project', sort: (x) => x.project.name, cell: (x) => h('td', { class: 'name-cell' },
         h('a', { href: link(`projects/${encodeURIComponent(x.project.id)}`, params) }, x.project.name), h('div', { class: 'cov' }, x.project.hosts.join(', ') || 'no hosts'),
         off.has(x.project.id) ? h('div', { class: 'cov', title: NOT_LOGGED }, h('span', { class: 'chip tiny' }, 'not logged at the origin'),
           off.get(x.project.id).edge ? h('span', { title: 'Every request Cloudflare estimates for its sites, excluded and imported hours included, as under Traffic › Operational' }, ` ≈ ${fmtCount(off.get(x.project.id).edge.requests)} requests at the edge, unfiltered`) : '') : null,
-        legacy(x) ? h('div', { class: 'cov', title: LEGACY }, h('span', { class: 'chip tiny' }, 'no client information')) : null) },
-      { key: 'requests', label: 'Requests', num: true, sort: (x) => (off.has(x.project.id) ? null : x.stats.requests), cell: (x) => (off.has(x.project.id)
-        ? h('td', { class: 'num' }, h('span', { class: 'muted', title: NOT_LOGGED }, '—'))
+        legacy(x) ? h('div', { class: 'cov', title: LEGACY }, h('span', { class: 'chip tiny' }, 'no client information')) : null,
+        ops.has(x.project.id) && ops.get(x.project.id).ops.length ? h('div', { class: 'cov', title: OPERATIONAL }, h('span', { class: 'chip tiny' },
+          allOperational(ops, x.project.id) ? 'operational only' : `operational: ${ops.get(x.project.id).ops.join(', ')}`)) : null) },
+      { key: 'requests', label: 'Requests', num: true, sort: (x) => (unknownWhy(x) ? null : x.stats.requests), cell: (x) => (unknownWhy(x)
+        ? h('td', { class: 'num' }, h('span', { class: 'muted', title: unknownWhy(x) }, '—'))
         : h('td', { class: 'num' }, fmtCount(x.stats.requests),
           total ? h('div', { class: 'mini-bar' }, h('span', { style: { width: `${Math.max(1, x.stats.requests / total * 100)}%` } })) : null)) },
       { key: 'auto', label: 'Automated', ...stat('automated_requests', null, true) },
@@ -993,7 +1035,7 @@
       { key: 'visitors', label: 'Visitors', title: 'Browsers only', ...stat('visitors', null, true) },
       { key: 'sessions', label: 'Sessions', title: 'Browsers only', ...stat('sessions_started', null, true) },
       { key: 'e5', label: '5xx', title: 'Server errors at the origin', ...stat('responses_5xx', (x) => (x.stats.responses_5xx ? 'red' : '')) },
-      { key: 'aliases', label: 'Also called', cell: (x) => h('td', { class: 'muted' }, x.project.aliases.join(', ') || '—') },
+      { key: 'aliases', label: 'Also called', cell: (x) => h('td', { class: 'muted' }, otherNames(x.project) || '—') },
     ];
     const draw = () => put(wrap, h('table', { class: 'table' }, h('thead', null, sortHeader('a-projects', cols, draw)),
       h('tbody', null, sortRows('a-projects', rows.slice().sort((a, b) => b.stats.requests - a.stats.requests), cols).map((x) => h('tr', null, cols.map((c) => c.cell(x)))))));
@@ -1002,7 +1044,8 @@
       h('article', { class: 'card panel' }, panelHead('◇', 'Projects Tide counts'), rows.length ? wrap : h('div', { class: 'empty' }, 'Tide counts no project yet.'),
         h('p', { class: 'note' }, 'Figures at the origin: requests count every client; page views, visitors and sessions count browsers only. ',
           'A site is counted once it logs its requests in the standard format. “Not logged at the origin” and a project not listed here mean unknown, not zero traffic; ',
-          '“no client information” means its lines don\'t say what client asked, so its browser figures are unknown.',
+          '“no client information” means its lines don\'t say what client asked, so its browser figures are unknown; ',
+          '“operational” hosts are kept out of these figures by their project\'s labels, and counted under Traffic › Operational.',
           hosts.err ? ` Which projects aren't logged couldn't be read: ${hosts.err.message}` : ''))];
   }
 
@@ -1017,7 +1060,8 @@
     ]);
     V.setUpdated(env.generated_at);
     const p = env.data.project, st = env.data.stats, t = env.data.traffic;
-    if (notLogged(hosts).has(p.id) || instrumentation(p) === 'none') return viewProjectNotLogged(params, env, range);
+    const ops = operationalHosts(hosts);
+    if (notLogged(hosts).has(p.id) || instrumentation(p) === 'none') return viewProjectNotLogged(params, env, range, ops);
     const o = ov.value ? ov.value.data : null;
     const legacy = instrumentation(p) === 'legacy';
     // browsers is a browser figure, unknown for a site whose lines carry no client information.
@@ -1033,11 +1077,12 @@
     const ms = (v) => `${Math.round(v)} ms`;
     return [
       coverageBox(env, { what: p.name }),
+      operationalBanner(params, p.id, ops),
       legacy ? banner('info', 'info', 'No client information in its request lines', `${LEGACY}. Requests and server errors at the origin are counted${p.instrumentation.requests_from ? ` since ${fmtFull(p.instrumentation.requests_from)}` : ''}.`) : null,
       h('article', { class: 'card panel summary' },
         panelHead('◇', p.name, h('div', { class: 'panel-tools' }, compareSel)),
-        h('div', { class: 'kv-grid' }, kv('ID', h('span', { class: 'mono' }, p.id)), kv('Also called', p.aliases.join(', ') || '—'),
-          kv('Hosts', p.hosts.join(', ') || '—'), kv('Services', p.services.join(', ') || '—')),
+        h('div', { class: 'kv-grid' }, kv('ID', h('span', { class: 'mono' }, p.id)), kv('Also called', otherNames(p) || '—'),
+          kv('Hosts', p.hosts.join(', ') || '—'), kv('Services', p.services.join(', ') || '—'), kv('Known from', ORIGIN[p.origin] || words(p.origin))),
         h('div', { class: 'quick-links' },
           h('a', { class: 'btn', href: V.hashFor('projects', { project: p.aliases[0] || p.id }) }, icon('box', 15), 'Status and deploys'),
           h('a', { class: 'btn', href: link('journeys', params, { project: p.id }) }, icon('pulse', 15), 'Journeys'),
@@ -1071,18 +1116,20 @@
       h('div', { class: 'grid grid-2-1' },
         h('article', { class: 'card panel' }, panelHead('▤', 'Top pages and routes'), routesTable(params, t.top_routes)),
         h('article', { class: 'card panel' }, panelHead('◎', 'Browsers'), bars(t.audience.browsers), h('div', { class: 'eyebrow section-gap' }, 'Countries'), bars(t.audience.countries))),
+      failingCard(params, t.top_failing_routes),
       edgeCard(params, env, t.edge, range),
     ];
   }
 
   // viewProjectNotLogged is a project Tide has never read a request line for: only the edge's estimate is known.
-  function viewProjectNotLogged(params, env, range) {
+  function viewProjectNotLogged(params, env, range, ops) {
     const p = env.data.project;
     return [
       coverageBox(env, { what: p.name }),
+      operationalBanner(params, p.id, ops),
       h('article', { class: 'card panel summary' }, panelHead('◇', p.name),
-        h('div', { class: 'kv-grid' }, kv('ID', h('span', { class: 'mono' }, p.id)), kv('Also called', p.aliases.join(', ') || '—'),
-          kv('Hosts', p.hosts.join(', ') || '—'), kv('Services', p.services.join(', ') || '—')),
+        h('div', { class: 'kv-grid' }, kv('ID', h('span', { class: 'mono' }, p.id)), kv('Also called', otherNames(p) || '—'),
+          kv('Hosts', p.hosts.join(', ') || '—'), kv('Services', p.services.join(', ') || '—'), kv('Known from', ORIGIN[p.origin] || words(p.origin))),
         h('div', { class: 'quick-links' },
           h('a', { class: 'btn', href: V.hashFor('projects', { project: p.aliases[0] || p.id }) }, icon('box', 15), 'Status and deploys'),
           h('a', { class: 'btn', href: V.hashFor('logs', { project: p.aliases[0] || p.id, range: '24h' }) }, icon('logs', 15), 'Logs'))),
@@ -1133,13 +1180,40 @@
         'They\'re shown apart and never added to origin counts. Every host\'s unfiltered traffic, imported history included, is under ', h('a', { href: link('traffic', params, { view: 'operational' }) }, 'Traffic › Operational'), '.'));
   }
 
-  // routesTable is the busiest paths.
+  // pathCell is a path with its host; the route template Tide matched is a hint in its title.
+  const pathCell = (r) => h('td', { class: 'mono-ish wrap', title: r.route && r.route !== r.path ? `Route ${r.route}` : '' }, `${r.host || ''}${r.path}`);
+  // errorsCell is a path's client and server errors.
+  const errorsCell = (r) => h('td', { class: `num ${r.responses_5xx ? 'red' : ''}` }, `${fmtCount(r.responses_4xx)} / ${fmtCount(r.responses_5xx)}`);
+
+  // routesTable is the busiest paths, with the errors each answered.
   function routesTable(params, routes) {
     if (!routes.length) return h('div', { class: 'empty' }, 'No requests in this range.');
     return h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
-      h('thead', null, h('tr', null, h('th', null, 'Path'), h('th', { class: 'num' }, 'Requests'), h('th', { class: 'num' }, 'Page views'))),
-      h('tbody', null, routes.map((r) => h('tr', null, h('td', { class: 'mono-ish wrap' }, `${r.host || ''}${r.path}`),
-        h('td', { class: 'num' }, fmtCount(r.requests)), h('td', { class: 'num' }, fmtCount(r.page_views)))))));
+      h('thead', null, h('tr', null, h('th', null, 'Path'), h('th', { class: 'num' }, 'Requests'), h('th', { class: 'num' }, 'Page views'),
+        h('th', { class: 'num', title: 'Requests answered with a client error (4xx) or a server error (5xx)' }, '4xx / 5xx'))),
+      h('tbody', null, routes.map((r) => h('tr', null, pathCell(r),
+        h('td', { class: 'num' }, fmtCount(r.requests)), h('td', { class: 'num' }, fmtCount(r.page_views)), errorsCell(r))))));
+  }
+
+  // failingCard is the paths with the most server errors, then client errors, as Tide ranks them.
+  function failingCard(params, routes) {
+    const head = panelHead('⚠', 'Top failing endpoints', h('span', { class: 'muted' }, 'Most server errors, then client errors'));
+    if (!routes) return h('article', { class: 'card panel' }, head, h('div', { class: 'empty' }, 'This version of Tide doesn\'t report failing paths.'));
+    if (!routes.length) return h('article', { class: 'card panel' }, head, h('div', { class: 'all-clear' }, h('i', { class: 'dot healthy' }), 'No request was answered with an error in this range.'));
+    const max = Math.max(1, ...routes.map((r) => r.responses_5xx + r.responses_4xx));
+    return h('article', { class: 'card panel' }, head,
+      h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
+        h('thead', null, h('tr', null, h('th', null, 'Path'), h('th', null, 'Errors'), h('th', { class: 'num', title: 'Server errors' }, '5xx'),
+          h('th', { class: 'num', title: 'Client errors' }, '4xx'), h('th', { class: 'num' }, 'Requests'))),
+        h('tbody', null, routes.map((r) => h('tr', null, pathCell(r),
+          h('td', { class: 'bar-cell' }, h('div', { class: 'stack-bar slim', role: 'img', 'aria-label': `${r.responses_5xx} server errors, ${r.responses_4xx} client errors` },
+            r.responses_5xx ? h('span', { style: { width: `${r.responses_5xx / max * 100}%`, background: M.e5 } }) : null,
+            r.responses_4xx ? h('span', { style: { width: `${r.responses_4xx / max * 100}%`, background: M.e4 } }) : null)),
+          h('td', { class: `num ${r.responses_5xx ? 'red' : ''}` }, fmtCount(r.responses_5xx)), h('td', { class: 'num' }, fmtCount(r.responses_4xx)),
+          h('td', { class: 'num' }, fmtCount(r.requests))))))),
+      h('div', { class: 'legend' }, h('span', null, h('i', { style: { background: M.e5 } }), 'Server errors (5xx)'), h('span', null, h('i', { style: { background: M.e4 } }), 'Client errors (4xx)')),
+      h('p', { class: 'note' }, `Up to 20 paths, static files and background requests included${routes.length >= 20 ? '; more paths failed than are listed' : ''}. `,
+        'These are audience requests: an operational-only host\'s errors are under ', h('a', { href: link('traffic', params, { view: 'operational' }) }, 'Traffic › Operational'), '.'));
   }
 
   // ---------- Traffic ----------
@@ -1185,6 +1259,7 @@
         h('article', { class: 'card panel' }, panelHead('◎', 'Browsers'), bars(t.audience.browsers), h('div', { class: 'eyebrow section-gap' }, 'Operating systems'),
           bars(t.audience.operating_systems), h('div', { class: 'eyebrow section-gap' }, 'Countries'), bars(t.audience.countries),
           h('p', { class: 'note' }, 'Browsers only, in coarse families.'))),
+      failingCard(params, t.top_failing_routes),
       h('article', { class: 'card panel' }, panelHead('▤', 'Top pages and routes'), routesTable(params, t.top_routes)),
       side === 'origin' ? null : edge,
       h('p', { class: 'note' }, 'These are the audience figures: requests Tide counts, excluded ones left out. ', h('a', { href: link('traffic', params, { view: 'operational' }) }, 'Operational'),
@@ -1531,7 +1606,7 @@
         statTile('API answers', 'chart', fmtCount(d.api.requests), `${fmtCount(d.api.errors_5xx)} failed · ${fmtCount(d.api.throttled_429)} throttled`),
         statTile('API time, p95', 'gauge', isNum(d.api.p95_ms) ? `${d.api.p95_ms.toFixed(1)} ms` : '—', isNum(d.api.p50_ms) ? `p50 ${d.api.p50_ms.toFixed(1)} ms` : 'No answers timed')),
       h('article', { class: 'card panel', id: 'attention' }, panelHead('♧', 'Needs attention'),
-        d.attention.length ? d.attention.map((a) => h('div', { class: 'attn' }, h('i', { class: 'dot warn' }), h('div', { class: 'attn-body' }, h('div', { class: 'attn-title' }, a))))
+        d.attention.length ? attnRows(d.attention)
           : h('div', { class: 'all-clear' }, h('i', { class: 'dot healthy' }), 'Tide reports nothing needing attention.')),
       h('article', { class: 'card panel' }, panelHead('◉', 'Sources'), sourcesTable(sources),
         h('p', { class: 'note' }, 'Delay is how late a source is; quiet is only how long ago its newest event happened, which is long on a quiet night and says nothing about a fault. ',
@@ -1552,7 +1627,7 @@
         const c = (v) => h('td', { class: 'num' }, off ? h('span', { class: 'muted' }, '—') : fmtCount(v));
         return h('tr', null,
           h('td', { class: 'name-cell' }, sourceName(x.source), h('div', { class: 'cov', title: x.label ? x.partition : '' }, `${x.label || x.partition} · ${words(x.capability)}`),
-            x.note ? h('div', { class: 'cov' }, x.note) : null, lastError(x),
+            x.note ? h('div', { class: 'cov' }, x.note) : null, lastError(x), warningList(x),
             backfillText(x.backfill),
             x.runtime && x.runtime.state === 'misconfigured' ? h('div', { class: 'cov t-degraded' }, 'Enabled in Tide\'s settings without its token') : null),
           h('td', null, badge(sst, word), x.consecutive_failures ? h('div', { class: 'cov' }, plural(x.consecutive_failures, 'failure', 'failures'), ' in a row') : null),
@@ -1563,16 +1638,11 @@
       }))));
   }
 
-  // lastError is a source's last error: current while it fails or it failed after its last success, past otherwise.
-  function lastError(x) {
-    if (!x.last_error) return null;
-    const current = x.consecutive_failures > 0 || (x.last_error_at && (!x.last_success_at || Date.parse(x.last_error_at) > Date.parse(x.last_success_at)));
-    if (!current) {
-      return h('div', { class: 'cov muted', title: x.last_error_at ? fmtFull(x.last_error_at) : '' },
-        `Answering again; its last error${x.last_error_at ? `, ${ago(x.last_error_at)}` : ''}: ${x.last_error}`);
-    }
-    return h('div', { class: 'cov t-down' }, x.last_error);
-  }
+  // lastError is a source's error; Tide clears it once the source answers again, so one that's there is current.
+  const lastError = (x) => (x.last_error ? h('div', { class: 'cov t-down', title: x.last_error_at ? `Since ${fmtFull(x.last_error_at)}` : '' }, x.last_error) : null);
+  // warningList is what a working source found wrong in what it read, such as a label Tide couldn't use.
+  const warningList = (x) => (x.runtime && x.runtime.warnings && x.runtime.warnings.length
+    ? h('ul', { class: 'notes cov t-degraded' }, x.runtime.warnings.map((w) => h('li', null, w))) : null);
 
   // backfillText is a one-time pass over a source's history: its range and progress.
   function backfillText(b) {
@@ -1589,19 +1659,23 @@
     const row = (x) => {
       const [sst, word] = SOURCE_STATE[x.state] || ['unknown', x.state];
       const list = x.source === 'verification' ? lists.find((l) => l.id === x.partition) : null;
+      const title = x.source === 'verification' ? `${(list && list.operator) || x.partition}'s address list`
+        : x.source === 'sonar' ? sourceName(x.source) : `${sourceName(x.source)} history`;
       return h('tr', null,
-        h('td', { class: 'name-cell' }, x.source === 'verification' ? `${(list && list.operator) || x.partition}'s address list` : `${sourceName(x.source)} history`,
+        h('td', { class: 'name-cell' }, title,
           h('div', { class: 'cov' }, `${x.partition} · ${words(x.capability)}`), list ? h('div', { class: 'cov' }, `${plural(list.prefixes, 'address range', 'address ranges')} · checks ${list.agents.map(agentName).join(', ')}`) : null,
-          list && list.last_error ? h('div', { class: 'cov t-down' }, list.last_error) : null, backfillText(x.backfill)),
+          x.source === 'sonar' && x.note ? h('div', { class: 'cov' }, x.note) : null,
+          list && list.last_error ? h('div', { class: 'cov t-down' }, list.last_error) : lastError(x), warningList(x), backfillText(x.backfill)),
         h('td', null, badge(sst, word)),
         h('td', { class: 'num' }, isNum(x.delay_seconds) ? fmtSeconds(x.delay_seconds) : '—'),
         h('td', { class: 'num', title: x.last_success_at ? fmtFull(x.last_success_at) : '' }, x.last_success_at ? ago(x.last_success_at) : 'never'));
     };
-    return h('article', { class: 'card panel' }, panelHead('⛓', 'History and address lists'),
+    return h('article', { class: 'card panel' }, panelHead('⛓', 'History, address lists and project metadata'),
       h('div', { class: 'scroll-x' }, h('table', { class: 'table' },
         h('thead', null, h('tr', null, ['Partition', 'State', 'Overdue by', 'Last loaded'].map((t, i) => h('th', { class: i >= 2 ? 'num' : '' }, t)))),
         h('tbody', null, aux.map(row)))),
-      h('p', { class: 'note' }, 'These support the sources and never decide whether an answer is complete. An agent whose operator\'s list isn\'t loaded stays unverified, never verified.'));
+      h('p', { class: 'note' }, 'These support the sources and never decide whether an answer is complete. An agent whose operator\'s list isn\'t loaded stays unverified, never verified. ',
+        'Sonar\'s project list says which project owns each hostname and whether its traffic counts in the audience; while it fails, Tide keeps the last good one.'));
   }
 
   // GROWTH says what Tide's storage forecast rests on.

@@ -419,8 +419,9 @@ func TestSourcesReportTheirOwnHealth(t *testing.T) {
 	cond := &source.SonarConditions{Fresh: true, State: "warning", Conditions: []source.Condition{
 		{ID: "collector", Level: "warning", Message: "Sonar can't read docker: permission denied", Since: now}}}
 	o := BuildOverview(Inputs{Now: now, StatusState: ok("sonar"), Status: status(), Conditions: cond, CondCurrent: true,
-		Blackbox:   &source.BlackboxStatus{Attention: []string{"the collector is behind"}},
-		TideStatus: &source.TideStatus{Version: "v0.1.3", Attention: []string{"blackbox/feed is degraded"}}, TideCurrent: true,
+		Blackbox: &source.BlackboxStatus{Attention: []string{"the collector is behind"}},
+		TideStatus: &source.TideStatus{Version: "v0.1.4", Attention: []string{"blackbox/feed is degraded",
+			"sonar: typo-web/site: label com.mobasity.analytics is invalid"}}, TideCurrent: true,
 		SourceStates: []source.Status{ok("sonar"), stale, ok("lighthouse"), ok("tide")}})
 	got := map[string]SourceView{}
 	for _, s := range o.Sources {
@@ -435,8 +436,11 @@ func TestSourcesReportTheirOwnHealth(t *testing.T) {
 	if s := got["lighthouse"]; s.Reported != "none" {
 		t.Errorf("lighthouse = %+v", s)
 	}
-	if s := got["tide"]; s.Reported != "problems" || len(s.Warnings) != 1 || s.Warnings[0].Title != "Tide: blackbox/feed is degraded" {
+	if s := got["tide"]; s.Reported != "problems" || len(s.Warnings) != 2 || s.Warnings[0].Title != "Tide: blackbox/feed is degraded" {
 		t.Errorf("tide = %+v", s)
+	}
+	if w := got["tide"].Warnings[1]; w.Level != "info" || w.Title != "Tide, project metadata from Sonar: typo-web/site: label com.mobasity.analytics is invalid" {
+		t.Errorf("Sonar's labels in Tide = %+v", w)
 	}
 	n := map[string]int{}
 	for _, a := range o.Attention {

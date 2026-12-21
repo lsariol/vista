@@ -459,7 +459,8 @@ type TideTraffic struct {
 	Bytes      TideBytes        `json:"response_bytes"`
 	Audience   TideAudience     `json:"audience"`
 	Routes     []TideRoute      `json:"top_routes"`
-	Edge       *TideEdge        `json:"edge"` // null while the edge source is off
+	Failing    []TideRoute      `json:"top_failing_routes"` // most 5xx, then most 4xx; absent before Tide v0.1.4
+	Edge       *TideEdge        `json:"edge"`               // null while the edge source is off
 }
 
 // TideBasisCounts says how requests were classified: by User-Agent, by older coarser rules, or not at all.
@@ -499,6 +500,8 @@ type TideRoute struct {
 	Route     *string `json:"route"` // a hint at the route pattern; the path is what was asked for
 	Requests  int64   `json:"requests"`
 	PageViews int64   `json:"page_views"`
+	Errors4xx int64   `json:"responses_4xx"` // requests whose client got a 4xx
+	Errors5xx int64   `json:"responses_5xx"` // requests whose client got a 5xx
 }
 
 // TideEdge is Cloudflare's estimate in full: sampled, cached requests included, never added to the origin's.
@@ -1009,6 +1012,7 @@ type TideRuntime struct {
 	Malformed      int64      `json:"malformed"`
 	Suppressed     int64      `json:"suppressed"`
 	Failed         int64      `json:"failed"`
+	Warnings       []string   `json:"warnings,omitempty"` // problems in what it read, such as a label Tide couldn't use
 }
 
 // TideStorage is the database's size, categories, growth, projections and oldest data.
@@ -1064,13 +1068,14 @@ type TideHostTotals struct {
 	Trend  []TideHostPoint `json:"trend"`
 }
 
-// TideHostTraffic is one hostname's operational traffic; Project is Tide's project ID, null when no project lists it.
+// TideHostTraffic is one hostname's operational traffic; Project is its owner at the end of the range, null when none.
 type TideHostTraffic struct {
-	Host    string          `json:"host"`
-	Project *string         `json:"project"`
-	Edge    *TideHostEdge   `json:"edge"`   // null: no edge figures cover the range
-	Origin  *TideHostOrigin `json:"origin"` // null: Tide never logged a request line for the host
-	Trend   []TideHostPoint `json:"trend"`  // only buckets with traffic
+	Host      string          `json:"host"`
+	Project   *string         `json:"project"`
+	Analytics *string         `json:"analytics"` // audience or operational-only; null when no project owns it
+	Edge      *TideHostEdge   `json:"edge"`      // null: no edge figures cover the range
+	Origin    *TideHostOrigin `json:"origin"`    // null: Tide never logged a request line for the host
+	Trend     []TideHostPoint `json:"trend"`     // only buckets with traffic
 }
 
 // TideHostProject is one project's hosts together; Aliases are its compose project names.

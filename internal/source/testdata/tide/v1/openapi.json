@@ -2290,6 +2290,20 @@
       },
       "HostTraffic": {
         "properties": {
+          "analytics": {
+            "oneOf": [
+              {
+                "enum": [
+                  "audience",
+                  "operational-only"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "edge": {
             "oneOf": [
               {
@@ -2333,6 +2347,7 @@
         "required": [
           "host",
           "project",
+          "analytics",
           "edge",
           "origin",
           "trend"
@@ -2990,6 +3005,12 @@
           "requests": {
             "type": "integer"
           },
+          "responses_4xx": {
+            "type": "integer"
+          },
+          "responses_5xx": {
+            "type": "integer"
+          },
           "route": {
             "oneOf": [
               {
@@ -3007,7 +3028,9 @@
           "path",
           "route",
           "requests",
-          "page_views"
+          "page_views",
+          "responses_4xx",
+          "responses_5xx"
         ],
         "type": "object"
       },
@@ -3300,6 +3323,12 @@
           },
           "suppressed": {
             "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -3957,6 +3986,12 @@
             },
             "type": "array"
           },
+          "top_failing_routes": {
+            "items": {
+              "$ref": "#/components/schemas/RouteStats"
+            },
+            "type": "array"
+          },
           "top_routes": {
             "items": {
               "$ref": "#/components/schemas/RouteStats"
@@ -3978,6 +4013,7 @@
           "response_bytes",
           "audience",
           "top_routes",
+          "top_failing_routes",
           "edge"
         ],
         "type": "object"

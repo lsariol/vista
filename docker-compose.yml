@@ -18,6 +18,7 @@ services:
     labels:
       com.mobasity.public-url: https://vista.mobasity.com   # behind Cloudflare Access
       com.mobasity.check-path: /healthz                     # answers without the Access sign-in
+      com.mobasity.analytics: operational-only              # its own use and refreshes aren't visitors' traffic
     environment:
       - APP_ENV=prod
       - VISTA_VERSION=${LIGHTHOUSE_DEPLOY_VERSION:-dev}

@@ -1040,7 +1040,9 @@
 
   // EXCLUDED names Tide's reasons for leaving requests out of the audience figures.
   const EXCLUDED = { monitor: 'monitor checks', internal_address: 'Spark\'s own address', address: 'private addresses', user_agent: 'configured agents',
-    path: 'configured paths', host: 'configured hosts', unknown: 'stored before reasons were kept' };
+    path: 'configured paths', host: 'operational-only hosts', unknown: 'stored before reasons were kept' };
+  // OPERATIONAL explains a hostname whose project marks it operational-only.
+  const OPERATIONAL = 'Operational only: its project\'s label keeps its requests out of the audience figures; they\'re counted here, as excluded';
   // exclusionText lists what was left out and how much.
   const exclusionText = (list) => list.map((e) => `${EXCLUDED[e.name] || e.name}: ${fmtCount(e.count)}`).join(', ');
 
@@ -1061,7 +1063,8 @@
     const est = (n) => `≈ ${fmtCount(n)}`;
     const edgeReq = (x) => (x.edge ? x.edge.requests : -1);
     const cols = [
-      { key: 'host', label: 'Site', sort: (x) => x.host, cell: (x) => h('td', { class: 'mono' }, x.host) },
+      { key: 'host', label: 'Site', sort: (x) => x.host, cell: (x) => h('td', { class: 'mono' }, x.host,
+        x.analytics === 'operational-only' ? h('div', { class: 'cov' }, h('span', { class: 'chip tiny', title: OPERATIONAL }, 'operational')) : null) },
       { key: 'project', label: 'Project', sort: (x) => x.project || x.tide_project_name || '', cell: (x) => h('td', null, x.project
         ? h('button', { type: 'button', class: 'link-btn', onclick: () => openProject(x.project) }, x.project)
         : x.tide_project ? h('span', { class: 'muted', title: 'Tide\'s project; no Vista project matches it' }, x.tide_project_name || x.tide_project)
@@ -1106,7 +1109,7 @@
       h('ul', { class: 'notes' }, notes.map((n) => h('li', null, n))),
       h('p', { class: 'note' }, 'Operational traffic: every request, monitors and excluded ones included. The edge figures are Cloudflare\'s estimates, cached answers included; ',
         'the origin counts are the request lines the services logged. They count different things and are never added together. ',
-        'Audience figures, with monitors and private traffic left out, are under ', h('a', { href: '#/analytics/traffic' }, 'Analytics'), '.'));
+        'Audience figures, with monitors, private traffic and operational hosts left out, are under ', h('a', { href: '#/analytics/traffic' }, 'Analytics'), '.'));
   }
 
   // logVolumeCard is what Blackbox keeps per service: lines, the newest, open streams.
@@ -1620,7 +1623,8 @@
         p.traffic && p.traffic.length && o.traffic ? section(`Every request, ${rangeLabel(o.traffic.range).toLowerCase()}`, h('div', { class: 'card' }, p.traffic.map((t) => h('div', { class: 'list-row' },
           h('div', { class: 'list-main' }, h('strong', { class: 'mono' }, t.host),
             h('small', null, t.edge ? `≈ ${fmtCount(t.edge.requests)} at the edge, estimated · ${fmtCount(t.edge.status_classes['5xx'])} edge server errors · ≈ ${fmtBytes(t.edge.bytes)} sent${t.edge.historical_requests ? ` · ${fmtCount(t.edge.historical_requests)} imported` : ''}` : 'No edge figures for this range'),
-            h('small', null, t.origin ? `${fmtCount(t.origin.requests)} logged at the origin · ${fmtCount(t.origin.status_classes['5xx'])} origin server errors` : 'Not logged at the origin: unknown, not zero')),
+            h('small', null, t.origin ? `${fmtCount(t.origin.requests)} logged at the origin · ${fmtCount(t.origin.status_classes['5xx'])} origin server errors` : 'Not logged at the origin: unknown, not zero'),
+            t.analytics === 'operational-only' ? h('small', { title: OPERATIONAL }, 'Operational: not in the audience figures') : null),
           t.origin ? h('span', { class: 'badge green' }, 'Measured') : h('span', { class: 'badge gray' }, 'Not logged')))),
         h('p', { class: 'note' }, 'From Tide. The edge is Cloudflare\'s estimate, cached answers included; the origin is what the services logged. They count different things and are never added.'))
           : section('Every request', h('div', { class: 'card muted' }, o.traffic ? 'Tide attributes none of its hosts to it.' : 'Tide can\'t be read or isn\'t connected.')),
@@ -1795,7 +1799,8 @@
   function tideSites(traffic, name) {
     const hosts = traffic.hosts.filter((x) => x.project === name && x.tide_project);
     if (!hosts.length) return null;
-    return { id: hosts[0].tide_project, hosts: hosts.map((x) => x.host), logged: hosts.some((x) => x.origin) };
+    return { id: hosts[0].tide_project, hosts: hosts.map((x) => x.host), logged: hosts.some((x) => x.origin),
+      operational: hosts.every((x) => x.analytics === 'operational-only') };
   }
 
   // loadVisits puts Tide's counts for a project over the range into host, asking Tide only when it counts the project.
@@ -1806,6 +1811,11 @@
       if (!sites) {
         put(host, h('div', { class: 'card muted' }, `Not instrumented: Tide attributes none of its sites to ${name}, so its visitors aren't counted. `,
           'A site is counted once Tide lists it and it logs its requests in the standard format.'));
+        return;
+      }
+      if (sites.operational) {
+        put(host, h('div', { class: 'card muted' }, `Operational only: ${name}'s labels keep ${sites.hosts.join(', ')} out of the audience figures, `,
+          'so Tide counts no visitors or sessions for it. Every request is in the rows above, as excluded.'));
         return;
       }
       if (!sites.logged) {
