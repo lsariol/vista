@@ -359,6 +359,7 @@
     const y = window.scrollY;
     const focused = quiet ? focusKey(document.activeElement) : null;
     put(target, ...[nodes].flat(Infinity).filter(Boolean));
+    forgetCharts();
     if (quiet) {
       window.scrollTo(0, y);
       if (focused) refocus(focused);
@@ -698,18 +699,33 @@
 
   // ---------- Charts ----------
 
+  // charts maps each chart on the page to its redraw; one observer redraws a chart when its width changes.
+  const charts = new Map();
+  const chartObserver = new ResizeObserver((entries) => { for (const e of entries) { const c = charts.get(e.target); if (c) c.redraw(); } });
+  // watchChart draws wrap at its width now and whenever that changes, once it's on the page.
+  function watchChart(wrap, draw) {
+    const c = { lastW: 0, born: Date.now(), redraw: () => {
+      if (!wrap.isConnected) return;
+      const w = Math.floor(wrap.clientWidth);
+      if (w > 0 && w !== c.lastW) { c.lastW = w; draw(w); }
+    } };
+    charts.set(wrap, c);
+    chartObserver.observe(wrap);
+    return wrap;
+  }
+  // forgetCharts stops watching charts a redraw removed, so they and their data can be freed; one built but not yet shown is kept a while.
+  function forgetCharts() {
+    for (const [wrap, c] of charts) {
+      if (wrap.isConnected || (!c.lastW && Date.now() - c.born < 60e3)) continue;
+      chartObserver.unobserve(wrap);
+      charts.delete(wrap);
+    }
+  }
+
   // lineChart draws a time chart at its container's width; nulls are gaps.
   function lineChart(opts) {
     const wrap = h('div', { class: 'chart-wrap' });
-    let lastW = 0;
-    const ro = new ResizeObserver(() => {
-      // Built before its page is shown, it waits; drawn and then removed, it stops.
-      if (!wrap.isConnected) { if (lastW) ro.disconnect(); return; }
-      const w = Math.floor(wrap.clientWidth);
-      if (w > 0 && w !== lastW) { lastW = w; drawChart(wrap, w, opts); }
-    });
-    ro.observe(wrap);
-    return wrap;
+    return watchChart(wrap, (w) => drawChart(wrap, w, opts));
   }
 
   let chartSeq = 0;
@@ -1508,6 +1524,7 @@
         b.tabIndex = on ? 0 : -1;
       }
       put(content, drawerTab(id, p, o));
+      forgetCharts();
     };
     put($('#drawerTabs'), ...DRAWER_TABS.map(([id, label]) => h('button', { type: 'button', role: 'tab', id: `dtab-${id}`, 'data-tab': id, 'aria-controls': 'drawerContent',
       onclick: () => show(id),
@@ -2012,15 +2029,7 @@
       }
       put(wrap, svg);
     };
-    let lastW = 0;
-    const ro = new ResizeObserver(() => {
-      // Built before its page is shown, it waits; drawn and then removed, it stops.
-      if (!wrap.isConnected) { if (lastW) ro.disconnect(); return; }
-      const w = Math.floor(wrap.clientWidth);
-      if (w > 0 && w !== lastW) { lastW = w; draw(w); }
-    });
-    ro.observe(wrap);
-    return wrap;
+    return watchChart(wrap, draw);
   }
 
   // rangeMs is a range in milliseconds.
