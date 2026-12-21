@@ -31,14 +31,16 @@ var tProjects = []tProject{
 	{"mobasity", "Mobasity", []string{"mobasity-web"}, []string{"www.mobasity.test"}, []string{"/", "/projects", "/about", "/status", "/privacy"}, "config"},
 	{"lucassariol", "Personal site", []string{"lucassariol-web"}, []string{"lucassariol.test"}, []string{"/", "/writing", "/writing/one-server", "/now"}, "config"},
 	{"lys", "Lys", nil, []string{"lys.test"}, []string{"/", "/commands", "/invite"}, "config"},
-	{"rill", "Rill", []string{"rill-web"}, []string{"rill.test"}, []string{"/", "/download", "/changelog"}, "config"},
+	{"rill", "Rill", []string{"rill-web"}, []string{"rill.test", "admin.rill.test"}, []string{"/", "/download", "/changelog"}, "config"},
 	{"plop", "Plop", nil, []string{"plop.test"}, []string{"/"}, "config"},
 	// From Sonar's labels: ID and name the Compose name, its hostname operational-only.
 	{"vista", "vista", []string{"vista"}, []string{"vista.mobasity.test"}, nil, "sonar"},
+	// Mixed: an operational site with traffic, and an audience site with none, which /v1/hosts leaves out.
+	{"status", "status", []string{"status"}, []string{"status.mobasity.test", "old-status.mobasity.test"}, nil, "sonar"},
 }
 
 // tOperational is the hostnames whose project's labels keep them out of the audience figures.
-var tOperational = map[string]bool{"vista.mobasity.test": true}
+var tOperational = map[string]bool{"vista.mobasity.test": true, "admin.rill.test": true, "status.mobasity.test": true}
 
 // tLogged is the projects Tide reads request lines for: those with a host the origin logs.
 var tLogged = func() []tProject {

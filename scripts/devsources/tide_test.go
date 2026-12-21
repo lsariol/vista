@@ -63,11 +63,17 @@ func TestTideStandIn(t *testing.T) {
 	var traffic source.TideEnvelope[source.TideTraffic]
 	check("/v1/traffic?from="+from, func(p string, b []byte) { traffic = strict[source.TideEnvelope[source.TideTraffic]](t, p, b) })
 	f := traffic.Data.Failing
-	if len(f) == 0 || f[0].Errors5xx == 0 {
+	n := func(v *int64) int64 {
+		if v == nil {
+			t.Fatalf("a failing path without its counts: %+v", f)
+		}
+		return *v
+	}
+	if len(f) == 0 || n(f[0].Errors5xx) == 0 {
 		t.Fatalf("failing paths: %+v", f)
 	}
 	for i := 1; i < len(f); i++ {
-		if a, b := f[i-1], f[i]; a.Errors5xx < b.Errors5xx || a.Errors5xx == b.Errors5xx && a.Errors4xx < b.Errors4xx || b.Errors4xx+b.Errors5xx == 0 {
+		if a, b := f[i-1], f[i]; n(a.Errors5xx) < n(b.Errors5xx) || n(a.Errors5xx) == n(b.Errors5xx) && n(a.Errors4xx) < n(b.Errors4xx) || n(b.Errors4xx)+n(b.Errors5xx) == 0 {
 			t.Errorf("failing paths out of order at %d: %+v", i, f)
 		}
 	}
@@ -163,7 +169,7 @@ func TestTideStandInHosts(t *testing.T) {
 		t.Errorf("projects: %+v", d.Projects)
 	}
 	for _, p := range d.Projects {
-		if unlogged := p.ID == "plop" || p.ID == "vista"; (p.Origin == nil) != unlogged || p.Edge == nil {
+		if unlogged := p.ID == "plop" || p.ID == "vista" || p.ID == "status"; (p.Origin == nil) != unlogged || p.Edge == nil {
 			t.Errorf("project %s: origin %+v, edge %+v", p.ID, p.Origin, p.Edge)
 		}
 	}

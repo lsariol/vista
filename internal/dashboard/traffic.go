@@ -51,8 +51,7 @@ func buildTraffic(r string, env *source.TideEnvelope[source.TideHosts], projects
 	for _, p := range projects {
 		vista[p] = true
 	}
-	// A Tide project is a Vista project when its ID or one of its aliases (the compose project names) is a Vista project's name;
-	// a project Tide made from Sonar's labels has the compose name as its ID. Every host's project is in the answer's projects.
+	// A Tide project matches when its ID or an alias (a compose name) is a Vista project's; every host's project is in the answer.
 	byTide := map[string]source.TideHostProject{}
 	match := map[string]string{}
 	for _, p := range d.Projects {

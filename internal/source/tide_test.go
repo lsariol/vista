@@ -365,3 +365,16 @@ func TestTideProbe(t *testing.T) {
 		t.Errorf("%+v %v", h, err)
 	}
 }
+
+// TestTideRouteCountsUnknownWhenMissing passes on a path from a Tide before v0.1.4, which has no error counts, as unknown rather than zero.
+func TestTideRouteCountsUnknownWhenMissing(t *testing.T) {
+	var tr TideTraffic
+	if err := json.Unmarshal([]byte(`{"top_routes":[{"path":"/","requests":3,"page_views":1}]}`), &tr); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(tr)
+	if r := tr.Routes[0]; r.Errors4xx != nil || r.Errors5xx != nil || !strings.Contains(string(b), `"responses_5xx":null`) ||
+		!strings.Contains(string(b), `"top_failing_routes":null`) {
+		t.Errorf("missing counts: %s", b)
+	}
+}
