@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.5.0 (2026-12-18)
+## v0.5.0 (2026-12-21)
 
 A redesign of every page around what needs attention, and the corrections Tide v0.1.3 makes to its analytics.
 
@@ -13,6 +13,8 @@ A redesign of every page around what needs attention, and the corrections Tide v
 - Incidents says which projects are down or degraded now, charts the projects in trouble each day over 90 days, ranks the most affected, and filters the history by project and state.
 - Logs shows the error and warning counts, open streams and storage above the explorer, with the level as a single control and a link that clears the filters.
 - Sources describes what each source gives Vista, its version and how fresh it is.
+- Sources tells whether Vista can reach each source apart from what the source reports about its own health in its latest answer: Sonar's collectors and configuration warnings, and Blackbox's and Tide's own warnings. Lighthouse reports nothing about itself, and Sources says so. Tide's warnings now also appear among what needs attention.
+- A card, figure or panel tab shown from a source's older answer is marked stale where it's shown, with the time of that answer.
 - Analytics › Traffic shows the audience figures or every site's operational traffic, and the audience figures at the edge and the origin together or either alone.
 - With Tide v0.1.3: unverified agents on the Analytics overview from Tide's own count, sessions and requests marked as undeclared automation (probed for files, or too fast for a person), a project whose request lines carry no client information shown with its browser figures unknown, a site that writes no lines Tide can count shown as not instrumented, and what Tide's storage forecast rests on.
 
@@ -30,6 +32,7 @@ A redesign of every page around what needs attention, and the corrections Tide v
 - When Vista can't read its own overview, the top bar and the sidebar say the sources' state is unknown instead of keeping the last one.
 - Tide's message while it's on hold no longer names Tide twice.
 - Charts that a refresh or another page replaced are freed, so a page left open no longer keeps growing in memory.
+- Sources no longer says it shows the last answer of a source that hasn't answered yet.
 
 ### Changed
 
@@ -39,6 +42,7 @@ A redesign of every page around what needs attention, and the corrections Tide v
 - Analytics' range and project menus sit beside its heading, with the views as tabs below it.
 - The Analytics overview no longer reads Tide's agents a second time for the unverified count.
 - Vista is built with Go 1.27.5, for its security fixes.
+- Blackbox's own warnings are listed from its latest answer only; while it isn't answering, what needs attention says that instead.
 
 ## v0.4.1 (2026-12-18)
 

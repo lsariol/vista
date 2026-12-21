@@ -4,7 +4,7 @@ Vista is a private, read-only dashboard for Spark, the server Mobasity's project
 
 ## Features
 
-- See what needs attention first, in a banner and the browser tab's title: projects that are down or degraded, the server's own conditions such as a filling disk, failed deploys, projects whose deploys keep failing, log gaps and sources that stopped answering.
+- See what needs attention first, in a banner and the browser tab's title: projects that are down or degraded, the server's own conditions such as a filling disk, failed deploys, projects whose deploys keep failing, log gaps, and sources that stopped answering or report problems of their own.
 - Follow Spark apart from the projects: its state and conditions, CPU, memory, swap, load, disk and network over time, sparkdb's connections and database sizes, disk use per project, a summary of every site's traffic at Cloudflare's edge and at the origin, log volume per service, and the state of the services every project relies on.
 - See every container with its state, health, restarts, CPU, memory against its limit, and network and disk traffic.
 - Open any project in a panel with its own address, starting with what's wrong: failing checks, stopped or unhealthy containers, failing deploys and error lines.
@@ -19,7 +19,7 @@ Vista is a private, read-only dashboard for Spark, the server Mobasity's project
 - See automated traffic by agent, category and operator, such as AI crawlers, search engines and assistants, with whether each agent's requests came from its operator's published addresses, and open any agent for the paths it fetched and its recent requests.
 - Compare requests at the origin with Cloudflare's estimate at the edge, always shown apart: what each served, how requests were classified, and what was left out of the audience figures.
 - Open any visitor from a list or session to see the addresses they were seen from, when, on which projects, and their sessions. Addresses appear only there, never in a list, chart or link.
-- See where each piece of information comes from, its version and how fresh it is. Pages refresh every 30 seconds, but never while you're typing or reading something you opened. A source that can't be read is shown as unknown, never as zero or healthy.
+- See where each piece of information comes from, its version, how fresh it is, and what each source reports about its own health. Pages refresh every 30 seconds, but never while you're typing or reading something you opened. A source that can't be read is shown as unknown, never as zero or healthy, and anything shown from a source's older answer is marked stale where it appears.
 
 Vista collects and judges nothing itself: it shows what other services report. It reads [Sonar](https://github.com/lsariol/sonar) for states, uptime, the server and containers, [Blackbox](https://github.com/lsariol/blackbox) for logs and error counts, [Lighthouse](https://github.com/lsariol/lighthouse) for deploys and releases, and [Tide](https://github.com/lsariol/tide) for visitors, automated agents and traffic per site, through their read-only APIs, and only while a page is open. Without Lighthouse, it shows the container swaps Sonar saw instead; without Tide, the Analytics pages and the Spark page's traffic say it isn't connected. Data Tide doesn't collect, or didn't observe, is shown as not collected or unknown, never as zero. It has no controls: it can't deploy, restart, change settings or read secrets.
 
