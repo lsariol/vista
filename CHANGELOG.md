@@ -24,6 +24,12 @@ A redesign of every page around what needs attention, and the corrections Tide v
 - Acquisition counts sessions: other sites, Spark's own sites and direct or unknown add up to the sessions started. Audience lists say a visitor can count in more than one row.
 - A project whose containers aren't running shows its memory as not measured, not as zero.
 - The error chart keeps the hour the range starts in, and a chart built before its page was shown is drawn once it appears.
+- Sources shows the version Tide reports in its own status.
+- While Sonar isn't answering, Incidents says which projects are down or degraded now is unknown, instead of counting its last answer as current.
+- The error chart's first bar says it counts from the start of the range, since only part of that hour or day is in it.
+- When Vista can't read its own overview, the top bar and the sidebar say the sources' state is unknown instead of keeping the last one.
+- Tide's message while it's on hold no longer names Tide twice.
+- Charts that a refresh or another page replaced are freed, so a page left open no longer keeps growing in memory.
 
 ### Changed
 
@@ -32,6 +38,7 @@ A redesign of every page around what needs attention, and the corrections Tide v
 - The server's load, disk, network and database cards moved from the Overview to the Spark page. The table of traffic per site moved to Analytics › Traffic, with a summary on the Spark page.
 - Analytics' range and project menus sit beside its heading, with the views as tabs below it.
 - The Analytics overview no longer reads Tide's agents a second time for the unverified count.
+- Vista is built with Go 1.27.5, for its security fixes.
 
 ## v0.4.1 (2026-12-18)
 
