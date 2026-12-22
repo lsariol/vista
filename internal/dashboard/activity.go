@@ -234,8 +234,7 @@ const ongoingWithin = 10 * time.Minute
 // groupWithin is how close together incidents must begin to be shown as one group.
 const groupWithin = 2 * time.Minute
 
-// incidentsFrom is every down or degraded span, newest first, marked ongoing or over as far as Sonar's answers show.
-// st is Sonar's current status, or nil when there is none.
+// incidentsFrom is every down or degraded span, newest first, marked ongoing or over as far as Sonar's spans and current status show.
 func incidentsFrom(spans *source.SonarStates, st *source.SonarStatus, now time.Time) []Incident {
 	out := []Incident{}
 	if spans == nil {

@@ -72,10 +72,10 @@
     } }, 'Steps');
     return [btn, box];
   }
-  // eventRow is one event on a timeline, with what it leads to.
   // clock is a time of day, under a heading that names the day.
   const clock = (v) => h('time', { datetime: v, tip: fmtFull(v) }, date(v).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
   const eventHref = (e) => (e.kind === 'state' ? href('incidents', { project: e.project }) : e.kind === 'log_gap' ? e.link || href('activity', { kind: 'log_gap' }) : projectHref(e.project, { section: 'deploys' }));
+  // eventRow is one event on a timeline, with what it leads to.
   const eventRow = (e, { compact, inProject, inDay } = {}) => {
     const steps = !compact && e.deploy_id ? stepsButton(e.deploy_id) : [];
     return h('li', { class: 'event' }, h('span', { class: 'event-at' }, compact ? ago(e.at) : inDay ? clock(e.at) : at(e.at)), mark(eventLevel(e), 10),
