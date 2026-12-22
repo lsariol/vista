@@ -31,7 +31,7 @@ var tProjects = []tProject{
 	{"mobasity", "Mobasity", []string{"mobasity-web"}, []string{"www.mobasity.test"}, []string{"/", "/projects", "/about", "/status", "/privacy"}, "config"},
 	{"lucassariol", "Personal site", []string{"lucassariol-web"}, []string{"lucassariol.test"}, []string{"/", "/writing", "/writing/one-server", "/now"}, "config"},
 	{"lys", "Lys", nil, []string{"lys.test"}, []string{"/", "/commands", "/invite"}, "config"},
-	{"rill", "Rill", []string{"rill-web"}, []string{"rill.test", "admin.rill.test"}, []string{"/", "/download", "/changelog"}, "config"},
+	{"rill", "Rill", []string{"rill-auth", "rill-web"}, []string{"rill.test", "auth.rill.test", "admin.rill.test"}, []string{"/", "/download", "/changelog"}, "config"},
 	{"plop", "Plop", nil, []string{"plop.test"}, []string{"/"}, "config"},
 	// From Sonar's labels: ID and name the Compose name, its hostname operational-only.
 	{"vista", "vista", []string{"vista"}, []string{"vista.mobasity.test"}, nil, "sonar"},
@@ -555,6 +555,13 @@ func tCoverage(from, to time.Time, security bool) map[string]any {
 		if gs.After(from) && gs.Before(to) {
 			gaps = append(gaps, map[string]any{"source": "blackbox", "kind": "dropped", "container": "mobasity-web", "from": gs, "to": gs.Add(40 * time.Minute),
 				"detail": "Docker's log buffer was full; lines in this stretch may be missing"})
+		}
+		for i := range 45 { // the same small gap, again and again over a long range
+			at := time.Now().UTC().Add(-time.Duration(30+i*31) * time.Hour)
+			if at.After(from) && at.Before(to) {
+				gaps = append(gaps, map[string]any{"source": "blackbox", "kind": "container_removed", "container": "lucassariol-web", "from": at, "to": at.Add(9 * time.Second),
+					"detail": "removed before its last lines were read, 2026-12-01T10:00:00Z"})
+			}
 		}
 		state = "partial"
 	}

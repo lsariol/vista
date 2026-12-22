@@ -90,10 +90,23 @@ var containers = map[string][][5]any{
 	"marquee":         {{"marquee", "marquee-marquee", 31, 128, 0.006}},
 	"mobasity-web":    {{"mobasity-web", "mobasity-web-web", 27, 128, 0.009}},
 	"plop":            {{"plop", "plop-plop", 58, 256, 0.018}},
+	"rill-auth":       {{"rill-auth", "rill-auth:latest", 14, 0, 0.001}},
+	"rill-web":        {{"rill-web", "rill-web-web", 22, 128, 0.005}},
 	"sonar":           {{"sonar-proxy", "sonar-sonar-proxy", 12, 32, 0.002}, {"sonar-agent", "sonar-sonar-agent", 41, 128, 0.041}, {"sonar-api", "sonar-sonar-api", 29, 128, 0.006}},
 	"sparkdb":         {{"sparkdb", "postgres:16.4", 412, 2048, 0.087}},
 	"cloudflared":     {{"cloudflared", "cloudflare/cloudflared:2024.10.0", 33, 128, 0.011}},
 	"vista":           {{"vista", "vista-vista", 16, 128, 0.002}},
+}
+
+// siteLabels are the hostnames each service's labels give: public address, aliases, analytics policy.
+var siteLabels = map[string][3]any{
+	"lucassariol-web": {"https://lucassariol.test", []string{"www.lucassariol.test"}, "audience"},
+	"lys":             {"https://lys.test", []string{}, "audience"},
+	"mobasity-web":    {"https://www.mobasity.test", []string{}, "audience"},
+	"plop":            {"https://plop.test", []string{}, "audience"},
+	"rill-auth":       {"https://auth.rill.test", []string{}, "audience"},
+	"rill-web":        {"https://rill.test", []string{}, "audience"},
+	"vista":           {"https://vista.mobasity.test", []string{}, "operational-only"},
 }
 
 var infra = map[string]bool{"sparkdb": true, "cove": true, "lighthouse": true, "cloudflared": true, "sonar": true, "blackbox": true}
@@ -134,7 +147,15 @@ func monitorProjects(w http.ResponseWriter, r *http.Request) {
 			if name == "lys" {
 				cs["restart_count"] = 2
 			}
+			site := [3]any{nil, []string{}, "audience"}
+			if s, ok := siteLabels[name]; ok && j == 0 {
+				site = s
+			}
+			if limMiB == 0 {
+				cs["memory_limit"] = nil
+			}
 			services = append(services, map[string]any{"service": c[0], "state": svcState, "counted": true, "update": nil,
+				"public_url": site[0], "host_aliases": site[1], "analytics": site[2],
 				"usage": cs["usage"], "containers": []any{cs}})
 		}
 		var checks []map[string]any
@@ -186,7 +207,10 @@ func states(w http.ResponseWriter, r *http.Request) {
 	trouble := map[string][][3]any{ // state, minutes ago it began, minutes it lasted
 		"dibs": {{"down", 14, 14}, {"down", 6 * 1440, 32}},
 		"lys":  {{"degraded", 300, 25}, {"down", 3 * 1440, 4}},
-		"plop": {{"down", 20 * 1440, 90}},
+		"plop": {{"down", 20 * 1440, 90}, {"down", 9 * 1440, 6}},
+		// Three projects down at once, as when Sonar's own connection fails.
+		"rill-web": {{"degraded", 400, 6}, {"down", 9 * 1440, 6}},
+		"marquee":  {{"down", 9*1440 - 1, 5}},
 	}
 	var out []map[string]any
 	for name, ts := range trouble {
