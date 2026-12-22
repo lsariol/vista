@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,6 +31,8 @@ var projects = []project{
 	{"marquee", "operational", "v1.1.0", "checked", 64, nil},
 	{"mobasity-web", "updating", "v1.8.0", "checked", 41, nil},
 	{"plop", "operational", "v1.3.0", "checked", 51, map[int]int{20: 90}},
+	{"rill-auth", "operational", "v0.2.0", "checked", 33, nil},
+	{"rill-web", "operational", "v0.4.1", "checked", 47, map[int]int{2: 3}},
 	{"sonar", "operational", "v0.2.5", "container", 0, nil},
 	{"vista", "operational", "v0.0.0", "checked", 12, nil},
 }
@@ -190,14 +193,28 @@ func logs(w http.ResponseWriter, r *http.Request) {
 		limit = 100
 	}
 	cursor, _ := strconv.ParseInt(q.Get("cursor"), 10, 64)
+	lines := fakeLogs()
+	oldest := q.Get("order") == "oldest"
+	if oldest {
+		slices.Reverse(lines)
+	}
 	text := strings.ToLower(q.Get("q"))
 	var out []record
 	more := false
-	for _, rec := range fakeLogs() {
-		if rec.TS.Before(from) || rec.TS.After(to) || (cursor > 0 && rec.ID >= cursor) {
+	for _, rec := range lines {
+		if rec.TS.Before(from) || rec.TS.After(to) || cursor > 0 && (oldest && rec.ID <= cursor || !oldest && rec.ID >= cursor) {
 			continue
 		}
-		if p := q["project"]; len(p) > 0 && p[0] != rec.Project {
+		if p := q["project"]; len(p) > 0 && !slices.Contains(p, rec.Project) {
+			continue
+		}
+		if s := q["service"]; len(s) > 0 && !slices.Contains(s, rec.Service) {
+			continue
+		}
+		if s := q.Get("stream"); s != "" && s != rec.Stream {
+			continue
+		}
+		if !hasFields(rec, q["field"]) {
 			continue
 		}
 		if lvl := q.Get("level"); lvl != "" && levelRank[rec.Level] < levelRank[lvl] {
@@ -223,6 +240,21 @@ func logs(w http.ResponseWriter, r *http.Request) {
 		out = []record{}
 	}
 	writeJSON(w, map[string]any{"records": out, "next_cursor": next, "unknown_left_out": 0})
+}
+
+// hasFields says whether a line has every key=value field asked for.
+func hasFields(rec record, fields []string) bool {
+	var attrs map[string]any
+	if err := json.Unmarshal(rec.Attrs, &attrs); err != nil {
+		return len(fields) == 0
+	}
+	for _, f := range fields {
+		k, v, _ := strings.Cut(f, "=")
+		if got, ok := attrs[k]; !ok || fmt.Sprint(got) != v {
+			return false
+		}
+	}
+	return true
 }
 
 // logContext answers Blackbox's lines around one line.
@@ -265,9 +297,18 @@ func sources(w http.ResponseWriter, r *http.Request) {
 // gaps answers Blackbox's log gaps.
 func gaps(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
-	writeJSON(w, map[string]any{"gaps": []map[string]any{
+	from, _ := time.Parse(time.RFC3339, r.URL.Query().Get("from"))
+	out := []map[string]any{}
+	for i := range 40 { // a container that is replaced often leaves the same gap again and again
+		at := now.Add(-time.Duration(26+i*9) * time.Hour)
+		if at.After(from) {
+			out = append(out, map[string]any{"kind": "container_removed", "container": "mobasity-web", "from": at, "to": at.Add(9 * time.Second),
+				"detail": "removed before its last lines were read", "noted_at": at})
+		}
+	}
+	writeJSON(w, map[string]any{"gaps": append([]map[string]any{
 		{"kind": "collector_down", "container": nil, "from": now.Add(-5 * time.Hour), "to": now.Add(-5*time.Hour + 40*time.Second), "detail": "Blackbox's collector restarted", "noted_at": now.Add(-5 * time.Hour)},
-	}})
+	}, out...)})
 }
 
 // lhProjects is Lighthouse's project list: lys keeps failing its tests.
@@ -297,8 +338,11 @@ func lhDeploys() []map[string]any {
 	return []map[string]any{
 		d(14, "mobasity-web", "v1.8.0", "succeeded", 2*time.Minute, 2*time.Minute, nil, nil),
 		d(13, "lys", "v0.6.0", "failed", 25*time.Minute, 70*time.Second, "test", "test: go test ./... failed: TestCommands (internal/commands)"),
+		d(19, "lys", "v0.6.0", "failed", 3*time.Hour, 64*time.Second, "test", "test: go test ./... failed: TestCommands (internal/commands)"),
+		d(18, "rill-web", "v0.4.1", "succeeded", 5*time.Hour, 55*time.Second, nil, nil),
+		d(17, "rill-web", "v0.4.1", "failed", 6*time.Hour, 30*time.Second, "build", "build: go build ./cmd/web failed: undefined: newRelease"),
 		d(12, "dibs", "v0.3.0", "rolled_back", 15*time.Minute+30*time.Minute, 2*time.Minute, "health", "health: dibs didn't become healthy within 60 s; rolled back to v0.2.9"),
-		d(11, "lys", "v0.5.1", "succeeded", 45*time.Minute, 41*time.Second, nil, nil),
+		d(11, "lys", "v0.5.1", "succeeded", 26*time.Hour, 41*time.Second, nil, nil),
 		d(10, "plop", "v1.3.0", "succeeded", 30*time.Hour, 50*time.Second, nil, nil),
 	}
 }
