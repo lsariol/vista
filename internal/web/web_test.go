@@ -121,7 +121,7 @@ func TestHealthAndPage(t *testing.T) {
 	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "unsafe") {
 		t.Errorf("CSP = %q", csp)
 	}
-	for _, f := range []string{"/app.js", "/analytics.js", "/app.css", "/favicon.svg"} {
+	for _, f := range []string{"/ui.js", "/app.js", "/pages.js", "/analytics.js", "/app.css", "/favicon.svg"} {
 		if rec := get(h, f); rec.Code != 200 {
 			t.Errorf("%s: %d", f, rec.Code)
 		}
@@ -146,7 +146,7 @@ func TestAssetsVersioned(t *testing.T) {
 	if !strings.Contains(body, `<meta name="vista-build" content="`+build+`">`) {
 		t.Errorf("the page doesn't carry its build")
 	}
-	for _, f := range []string{"app.js", "analytics.js", "app.css", "favicon.svg"} {
+	for _, f := range []string{"ui.js", "app.js", "pages.js", "analytics.js", "app.css", "favicon.svg"} {
 		path := "/assets/" + build + "/" + f
 		if !strings.Contains(body, `"`+path+`"`) {
 			t.Errorf("the page doesn't load %s", path)
@@ -173,13 +173,13 @@ func TestAssetsVersioned(t *testing.T) {
 
 // TestPagesReplaceThroughPut keeps replacements in put: replaceChildren once put "[object …]" and "null" on the page.
 func TestPagesReplaceThroughPut(t *testing.T) {
-	for _, name := range []string{"app.js", "analytics.js"} {
+	for _, name := range []string{"ui.js", "app.js", "pages.js", "analytics.js"} {
 		b, err := static.ReadFile("static/" + name)
 		if err != nil {
 			t.Fatal(err)
 		}
 		want := 0
-		if name == "app.js" {
+		if name == "ui.js" {
 			want = 1 // put itself
 		}
 		if n := strings.Count(string(b), ".replaceChildren("); n != want {
