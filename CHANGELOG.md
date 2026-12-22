@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.6.1 (2026-12-21)
+
+### Changed
+
+- Vista logs through blackboxlog v0.1.1. Its log lines are the same as before.
+
 ## v0.6.0 (2026-12-21)
 
 A new design and a new structure. Pages are organized by what you want to find out instead of by the service that knows it, projects have full pages of their own, and nearly everything links to the next thing to look at.
