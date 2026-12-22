@@ -1,5 +1,44 @@
 # Changelog
 
+## v0.6.0 (2026-12-21)
+
+A new design and a new structure. Pages are organized by what you want to find out instead of by the service that knows it, projects have full pages of their own, and nearly everything links to the next thing to look at.
+
+### Breaking
+
+- `GET /api/v1/overview` no longer has `recent_errors`. Newest error lines come from `GET /api/v1/logs?level=error`.
+
+### Added
+
+- Each project has a full page at its own address, with its problems, availability, incidents, containers, storage, deploys, traffic, audience, errors and activity on it. It replaces the side panel and its tabs.
+- The Overview fits what matters on one desktop screen: what needs attention, what recovered in the last 24 hours, what changed, the server's resources and every project's state.
+- Infrastructure brings together the server's conditions, resources, containers, databases, storage and the services every project depends on.
+- Incidents that began within two minutes of each other are shown together, and those still going on apart from those that ended.
+- Data quality combines Sources and Analytics' Collection: whether each source is reached, what it reports about its own health, its freshness, gaps and storage, and what every page is missing because of it.
+- Selecting a stretch of the error chart opens the logs of that time, and logs can be filtered by service and read oldest first.
+- Events can be narrowed to failed answers, server errors and part of a path. Tide has no such filters, so Vista looks through up to 500 events at a time and says how many it read.
+- Every filter and time range is in the address, and Back restores the scroll position.
+- `GET /api/v1/overview` lists each project's services with their addresses and analytics policy (`services`), the Tide project that counts it and the projects it shares that with (`tide`), and what recovered in the last 24 hours (`recovered`). Incidents carry `ongoing` and `group`.
+
+### Fixed
+
+- Filtering the Projects table no longer opens or keeps a project's panel over the results.
+- A failed deploy needs attention only until a later one succeeds; after that it's listed as recovered. Failures in a row are one entry, not one each.
+- A site is attributed to a project by the labels of the project's own services. When Tide counts several projects as one and no label says which owns a site, all of them are named instead of the first.
+- Choosing a project whose sites are all operational-only, or that Tide can't measure at the origin, shows the reason on every Analytics view instead of zeros.
+- Traffic's totals are Tide's own counts for the range, so they agree with the other pages.
+- An agent never seen shows "Never" instead of a date in year 1.
+- A project's page says whether a source can't be read or knows nothing about the project, instead of offering both.
+- Source calls cancelled because someone left the page are logged at `DEBUG`, not as failures.
+
+### Changed
+
+- The look is new: neutral dark colors, sections separated by space and thin lines instead of cards, and compact tables. States have a shape as well as a color.
+- The sidebar has four groups: Monitor, Investigate, Analyze and Trust. Analytics' views open under it instead of as tabs.
+- Spark is now Infrastructure, and Sources is now Data quality. The old addresses, Collection's and those of the Analytics project pages lead to the new ones.
+- Analytics' project pages are part of each project's own page.
+- Pages refresh in place every 15 seconds (Analytics every 60, Data quality every 30), replacing only what changed and leaving alone what's being used. The refresh button is gone; if Vista can't be reached the page says so, keeps its data and tries again.
+
 ## v0.5.1 (2026-12-21)
 
 What Tide v0.1.4 adds: errors per path, hostnames kept out of the audience figures, and the project list Tide reads from Sonar.
