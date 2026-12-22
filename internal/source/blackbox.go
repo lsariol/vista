@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
-	"strconv"
 	"time"
 )
 
@@ -73,9 +72,6 @@ type BlackboxStatus struct {
 	Attention      []string   `json:"attention"`
 }
 
-// RecentErrors is how many of the newest error lines Vista shows.
-const RecentErrors = 10
-
 // blackboxStatus reads Blackbox's health and storage.
 func blackboxStatus(c *apiClient) func(context.Context) (BlackboxStatus, error) {
 	return func(ctx context.Context) (BlackboxStatus, error) {
@@ -93,21 +89,6 @@ func blackboxSources(c *apiClient) func(context.Context) ([]LogSource, error) {
 		}
 		err := c.getJSON(ctx, "/v1/sources", nil, &s)
 		return s.Sources, err
-	}
-}
-
-// blackboxRecentErrors reads the newest error lines of the last 24 hours.
-func blackboxRecentErrors(c *apiClient) func(context.Context) ([]LogRecord, error) {
-	return func(ctx context.Context) ([]LogRecord, error) {
-		to := time.Now().UTC()
-		var page LogPage
-		err := c.getJSON(ctx, "/v1/logs", url.Values{
-			"level": {"error"},
-			"from":  {to.Add(-24 * time.Hour).Format(time.RFC3339)},
-			"to":    {to.Format(time.RFC3339)},
-			"limit": {strconv.Itoa(RecentErrors)},
-		}, &page)
-		return page.Records, err
 	}
 }
 

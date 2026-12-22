@@ -98,23 +98,6 @@ func TestFreshFalseIsUnknown(t *testing.T) {
 	}
 }
 
-// TestRecentErrorsAndBlackboxMissing shows Blackbox's newest errors, and none when it can't be read.
-func TestRecentErrorsAndBlackboxMissing(t *testing.T) {
-	recs := []source.LogRecord{{ID: 2, Project: str("lys")}, {ID: 1, Container: "loose"}}
-	in := Inputs{Now: now, StatusState: ok("sonar"), Status: status(), RecentErrors: recs, ErrorsKnown: true}
-	if got := BuildOverview(in).RecentErrors; len(got) != 2 || got[0].ID != 2 {
-		t.Errorf("recent errors = %+v", got)
-	}
-	in.RecentErrors = nil
-	if got := BuildOverview(in).RecentErrors; got == nil || len(got) != 0 {
-		t.Errorf("no errors should be an empty list, got %v", got)
-	}
-	in.ErrorsKnown = false
-	if got := BuildOverview(in).RecentErrors; got != nil {
-		t.Errorf("without Blackbox the list should be unknown, got %v", got)
-	}
-}
-
 // TestInfrastructureNotReportedIsUnknown lists infrastructure Sonar leaves out as unknown.
 func TestInfrastructureNotReportedIsUnknown(t *testing.T) {
 	o := BuildOverview(Inputs{Now: now, StatusState: ok("sonar"),
@@ -279,23 +262,67 @@ func TestStateChangesOnTheTimelineAndIncidents(t *testing.T) {
 	}
 }
 
-// TestFailedDeployNeedsAttention lists a failed deploy under what needs attention.
+// TestFailedDeployNeedsAttention lists a project's failed deploys as one item until a later one works, then as recovered.
 func TestFailedDeployNeedsAttention(t *testing.T) {
-	day := &source.SonarHost{Updates: []source.SonarUpdate{
-		{Project: "lys", Started: now.Add(-time.Hour), From: str("v1.0.0"), To: str("v1.1.0"), Outcome: "failed"},
-		{Project: "lys", Started: now.Add(-30 * time.Minute), From: str("v1.0.0"), To: str("v1.0.1"), Outcome: "ok"},
-	}}
-	o := BuildOverview(Inputs{Now: now, StatusState: ok("sonar"), Status: status(source.SonarProject{Project: "lys", State: "operational"}),
-		Day: day})
-	if o.Projects[0].LastDeploy == nil || *o.Projects[0].LastDeploy.To != "v1.0.1" {
+	up := func(ago time.Duration, to, outcome string) source.SonarUpdate {
+		return source.SonarUpdate{Project: "lys", Started: now.Add(-ago), To: str(to), Outcome: outcome}
+	}
+	build := func(updates ...source.SonarUpdate) Overview {
+		return BuildOverview(Inputs{Now: now, StatusState: ok("sonar"), Status: status(source.SonarProject{Project: "lys", State: "operational"}),
+			Day: &source.SonarHost{Updates: updates}})
+	}
+	o := build(up(3*time.Hour, "v1.0.0", "ok"), up(2*time.Hour, "v1.1.0", "failed"), up(time.Hour, "v1.1.1", "failed"))
+	if len(o.Attention) != 1 || o.Attention[0].Title != "Deploy of lys failed, the last of 2 in a row" || len(o.Recovered) != 0 {
+		t.Errorf("still failing: attention %+v, recovered %+v", o.Attention, o.Recovered)
+	}
+	if l := o.Attention[0].Link; l != "#/activity?kind=deploy_failed&project=lys&range=24h" {
+		t.Errorf("link = %s", l)
+	}
+	o = build(up(2*time.Hour, "v1.1.0", "failed"), up(30*time.Minute, "v1.1.1", "ok"))
+	if len(o.Attention) != 0 || len(o.Recovered) != 1 || o.Recovered[0].Title != "1 failed deploy of lys, then deployed v1.1.1" {
+		t.Errorf("fixed: attention %+v, recovered %+v", o.Attention, o.Recovered)
+	}
+	if o.Projects[0].LastDeploy == nil || *o.Projects[0].LastDeploy.To != "v1.1.1" {
 		t.Errorf("last deploy = %+v", o.Projects[0].LastDeploy)
 	}
-	var titles []string
-	for _, a := range o.Attention {
-		titles = append(titles, a.Title)
+}
+
+// TestIncidentsOngoingAndTogether marks what's still going on and groups incidents of different projects that began together.
+func TestIncidentsOngoingAndTogether(t *testing.T) {
+	span := func(state string, from, to time.Duration) source.StateSpan {
+		return source.StateSpan{State: state, Start: now.Add(-from), End: now.Add(-to)}
 	}
-	if joined := strings.Join(titles, " | "); !strings.Contains(joined, "Deploy of lys failed") {
-		t.Errorf("attention %q lacks the failed deploy", joined)
+	spans := &source.SonarStates{Projects: []source.ProjectStates{
+		{Project: "dibs", Spans: []source.StateSpan{span("down", 5*time.Hour, 4*time.Hour), span("down", 20*time.Minute, time.Minute)}},
+		{Project: "lys", Spans: []source.StateSpan{span("down", 5*time.Hour+time.Minute, 4*time.Hour)}},
+		{Project: "plop", Spans: []source.StateSpan{span("degraded", time.Hour, 2*time.Minute)}},
+	}}
+	st := status(source.SonarProject{Project: "dibs", State: "down"}, source.SonarProject{Project: "lys", State: "operational"}, source.SonarProject{Project: "plop", State: "operational"})
+	inc := BuildIncidents(now, st, spans, nil).Incidents
+	if len(inc) != 4 || !inc[0].Ongoing || inc[1].Ongoing || inc[2].Ongoing || inc[3].Ongoing {
+		t.Fatalf("incidents = %+v", inc)
+	}
+	if inc[2].Group != inc[3].Group || inc[0].Group == inc[1].Group || inc[1].Group == inc[2].Group {
+		t.Errorf("groups = %d %d %d %d", inc[0].Group, inc[1].Group, inc[2].Group, inc[3].Group)
+	}
+	o := BuildOverview(Inputs{Now: now, StatusState: ok("sonar"), Status: st, DayStates: spans})
+	if len(o.Recovered) != 3 || o.Recovered[0].Title != "plop was degraded for 58 minutes" {
+		t.Errorf("recovered = %+v", o.Recovered)
+	}
+}
+
+// TestServicesCarryTheirLabels gives each project its services' hostnames and policies, with states unknown while Sonar is stale.
+func TestServicesCarryTheirLabels(t *testing.T) {
+	in := Inputs{Now: now, StatusState: ok("sonar"), Status: status(source.SonarProject{Project: "vista", State: "operational"}),
+		Projects: &source.SonarProjects{Projects: []source.MonitorProject{{Project: "vista", Services: []source.MonitorService{
+			{Service: "vista", State: "operational", Counted: true, PublicURL: str("https://vista.test"), Analytics: str("operational-only")}}}}}}
+	s := BuildOverview(in).Projects[0].Services
+	if len(s) != 1 || s[0].State != Healthy || len(s[0].Hosts) != 1 || s[0].Hosts[0] != "vista.test" || *s[0].Analytics != "operational-only" {
+		t.Errorf("services = %+v", s)
+	}
+	in.StatusState.State = source.Stale
+	if s := BuildOverview(in).Projects[0].Services; s[0].State != Unknown {
+		t.Errorf("a stale Sonar's service state is still shown: %+v", s)
 	}
 }
 
@@ -355,13 +382,17 @@ func TestMergeSourcesKeepsTheWorst(t *testing.T) {
 func TestActivityNewestFirst(t *testing.T) {
 	base := now.Truncate(time.Hour)
 	a := BuildActivity(ActivityInputs{Now: now, Range: "24h",
-		History: &source.SonarHost{Updates: []source.SonarUpdate{{Project: "dibs", Started: base.Add(20 * time.Minute), Ended: base.Add(21 * time.Minute), To: str("v2.0.0"), Outcome: "ok"}}},
-		Gaps:    []source.LogGap{{Kind: "collector_down", Container: str("lys"), From: base.Add(30 * time.Minute), To: base.Add(35 * time.Minute)}}})
+		History:  &source.SonarHost{Updates: []source.SonarUpdate{{Project: "dibs", Started: base.Add(20 * time.Minute), Ended: base.Add(21 * time.Minute), To: str("v2.0.0"), Outcome: "ok"}}},
+		Gaps:     []source.LogGap{{Kind: "collector_down", Container: str("lys-web-1"), From: base.Add(30 * time.Minute), To: base.Add(35 * time.Minute)}},
+		Projects: &source.SonarProjects{Projects: []source.MonitorProject{{Project: "lys", Services: []source.MonitorService{{Containers: []source.ContainerState{{Name: "lys-web-1"}}}}}}}})
 	if len(a.Events) != 2 {
 		t.Fatalf("events = %+v", a.Events)
 	}
 	if a.Events[0].Kind != "log_gap" || a.Events[1].Kind != "deploy" || a.Events[1].Title != "dibs deployed v2.0.0" {
 		t.Errorf("events = %+v", a.Events)
+	}
+	if g := a.Events[0]; g.Container != "lys-web-1" || g.Project != "lys" {
+		t.Errorf("a gap names its container, and its project from Sonar: %+v", g)
 	}
 	if strings.Join(a.Projects, ",") != "dibs,lys" {
 		t.Errorf("projects = %v", a.Projects)

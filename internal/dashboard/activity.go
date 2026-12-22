@@ -12,16 +12,17 @@ import (
 
 // Event is one entry on the Activity timeline.
 type Event struct {
-	At       time.Time  `json:"at"`
-	End      *time.Time `json:"end,omitempty"`
-	Kind     string     `json:"kind"` // deploy, deploy_failed, state, log_gap
-	Project  string     `json:"project,omitempty"`
-	Title    string     `json:"title"`
-	Detail   string     `json:"detail,omitempty"`
-	Source   string     `json:"source"`
-	Version  *string    `json:"version,omitempty"`
-	DeployID int64      `json:"deploy_id,omitempty"` // Lighthouse's id, for its steps
-	Link     string     `json:"link,omitempty"`
+	At        time.Time  `json:"at"`
+	End       *time.Time `json:"end,omitempty"`
+	Kind      string     `json:"kind"` // deploy, deploy_failed, state, log_gap
+	Project   string     `json:"project,omitempty"`
+	Container string     `json:"container,omitempty"` // a log gap's container, whose project may not be known
+	Title     string     `json:"title"`
+	Detail    string     `json:"detail,omitempty"`
+	Source    string     `json:"source"`
+	Version   *string    `json:"version,omitempty"`
+	DeployID  int64      `json:"deploy_id,omitempty"` // Lighthouse's id, for its steps
+	Link      string     `json:"link,omitempty"`
 }
 
 // Activity is the timeline page.
@@ -45,6 +46,7 @@ type ActivityInputs struct {
 	Gaps         []source.LogGap
 	States       *source.SonarStates
 	ErrorCounts  *source.ErrorCounts
+	Projects     *source.SonarProjects // which project each container belongs to
 	SourceStates []source.Status
 }
 
@@ -53,7 +55,7 @@ func BuildActivity(in ActivityInputs) Activity {
 	a := Activity{GeneratedAt: in.Now.UTC(), Range: in.Range, Events: []Event{}, Sources: mergeSources(in.SourceStates),
 		Notes: []string{
 			"Health changes are Sonar's: each stretch a project was down or degraded, with what wasn't up.",
-			"Error counts are Blackbox's warn and error lines. Container restarts are counted on each container, on the Overview.",
+			"Error counts are Blackbox's warn and error lines. Container restarts are counted on each container, on its project's page.",
 			"Events close together are leads to investigate, not proof that one caused the other.",
 		}}
 
@@ -96,10 +98,14 @@ func BuildActivity(in ActivityInputs) Activity {
 		}
 	}
 
+	owner := map[string]string{}
+	for _, c := range buildContainers(in.Projects) {
+		owner[c.Name] = c.Project
+	}
 	for _, g := range in.Gaps {
 		e := Event{At: g.From, Kind: "log_gap", Title: "Possible log gap: " + gapKind(g.Kind), Detail: g.Detail, Source: "Blackbox"}
 		if g.Container != nil {
-			e.Project = *g.Container
+			e.Container, e.Project = *g.Container, owner[*g.Container]
 			e.Title += " (" + *g.Container + ")"
 		}
 		to := g.To
@@ -199,6 +205,8 @@ type Incident struct {
 	Start   time.Time `json:"start"`
 	End     time.Time `json:"end"`
 	Detail  string    `json:"detail"`
+	Ongoing bool      `json:"ongoing"` // Sonar reports the project in this state now
+	Group   int       `json:"group"`   // incidents of different projects that began within two minutes of each other share a number
 }
 
 // Availability is one project's uptime.
@@ -220,23 +228,54 @@ type Incidents struct {
 	Sources      []source.Status `json:"sources"`
 }
 
+// ongoingWithin is how recently a span must end to still be going on: Sonar writes its minutes a little late.
+const ongoingWithin = 10 * time.Minute
+
+// groupWithin is how close together incidents must begin to be shown as one group.
+const groupWithin = 2 * time.Minute
+
+// incidentsFrom is every down or degraded span, newest first, marked ongoing when Sonar still reports that state.
+func incidentsFrom(spans *source.SonarStates, st *source.SonarStatus, now time.Time) []Incident {
+	out := []Incident{}
+	if spans == nil {
+		return out
+	}
+	state := map[string]Health{}
+	if st != nil {
+		for _, p := range st.Projects {
+			state[p.Project] = fromSonar(p.State)
+		}
+	}
+	for _, p := range spans.Projects {
+		for _, sp := range p.Spans {
+			if sp.State != "down" && sp.State != "degraded" {
+				continue
+			}
+			h := fromSonar(sp.State)
+			out = append(out, Incident{Project: p.Project, State: h, Start: sp.Start, End: sp.End, Detail: spanDetail(sp),
+				Ongoing: state[p.Project] == h && now.Sub(sp.End) < ongoingWithin})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Start.After(out[j].Start) })
+	for i := range out {
+		out[i].Group = i
+		if i > 0 && out[i].Project != out[i-1].Project && out[i-1].Start.Sub(out[i].Start) <= groupWithin {
+			out[i].Group = out[i-1].Group
+		}
+	}
+	return out
+}
+
 // BuildIncidents lists the days with downtime or degradation, newest first.
 func BuildIncidents(now time.Time, st *source.SonarStatus, spans *source.SonarStates, states []source.Status) Incidents {
 	inc := Incidents{GeneratedAt: now.UTC(), Days: []IncidentDay{}, Availability: []Availability{}, Sources: mergeSources(states),
 		Notes: []string{
 			"Incidents are Sonar's state changes over 30 days, with when each began and ended; days with trouble go back 90 days.",
 			"Degraded and deploy minutes count as available. Unobserved time is left out of uptime and shown as coverage instead.",
+			"Incidents that began together are shown together: a shared cause is likely, such as Sonar's own connection, but not proven.",
 		}}
 	if spans != nil {
-		inc.Incidents = []Incident{}
-		for _, p := range spans.Projects {
-			for _, sp := range p.Spans {
-				if sp.State == "down" || sp.State == "degraded" {
-					inc.Incidents = append(inc.Incidents, Incident{Project: p.Project, State: fromSonar(sp.State), Start: sp.Start, End: sp.End, Detail: spanDetail(sp)})
-				}
-			}
-		}
-		sort.SliceStable(inc.Incidents, func(i, j int) bool { return inc.Incidents[i].Start.After(inc.Incidents[j].Start) })
+		inc.Incidents = incidentsFrom(spans, st, now)
 	}
 	if st == nil {
 		return inc

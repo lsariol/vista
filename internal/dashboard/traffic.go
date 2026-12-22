@@ -1,6 +1,9 @@
 package dashboard
 
 import (
+	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/lsariol/vista/internal/source"
@@ -22,7 +25,8 @@ type Traffic struct {
 // TrafficHost is one hostname, with its Vista project and Tide's, which is set even when no Vista project matches.
 type TrafficHost struct {
 	Host        string                 `json:"host"`
-	Project     *string                `json:"project"`
+	Project     *string                `json:"project"`            // nil when none, or more than one, could own it
+	Projects    []string               `json:"projects,omitempty"` // when Tide counts several Vista projects as one and no label says which owns the host
 	TideProject *string                `json:"tide_project"`
 	TideName    *string                `json:"tide_project_name"`
 	Analytics   *string                `json:"analytics"` // audience or operational-only, Tide's policy for it now; nil without an owner
@@ -33,8 +37,8 @@ type TrafficHost struct {
 	OriginTrend []*int64 `json:"origin_trend,omitempty"`
 }
 
-// buildTraffic turns Tide's /v1/hosts answer into the Spark page's traffic, naming hosts by Vista's projects.
-func buildTraffic(r string, env *source.TideEnvelope[source.TideHosts], projects []string) *Traffic {
+// buildTraffic turns Tide's /v1/hosts answer into traffic per host, naming hosts by Vista's projects.
+func buildTraffic(r string, env *source.TideEnvelope[source.TideHosts], projects []string, labels map[string][]string) *Traffic {
 	if env == nil {
 		return nil
 	}
@@ -47,28 +51,15 @@ func buildTraffic(r string, env *source.TideEnvelope[source.TideHosts], projects
 	if env.Range != nil {
 		t.From, t.To, t.Bucket = env.Range.From, env.Range.To, env.Range.Bucket
 	}
-	vista := map[string]bool{}
-	for _, p := range projects {
-		vista[p] = true
-	}
-	// A Tide project matches when its ID or an alias (a compose name) is a Vista project's; every host's project is in the answer.
 	byTide := map[string]source.TideHostProject{}
-	match := map[string]string{}
 	for _, p := range d.Projects {
 		byTide[p.ID] = p
-		for _, name := range append([]string{p.ID}, p.Aliases...) {
-			if vista[name] {
-				match[p.ID] = name
-				break
-			}
-		}
 	}
+	match := matchTide(d.Projects, projects)
 	for _, h := range d.Hosts {
 		row := TrafficHost{Host: h.Host, TideProject: h.Project, Analytics: h.Analytics, Edge: h.Edge, Origin: h.Origin}
 		if h.Project != nil {
-			if name, ok := match[*h.Project]; ok {
-				row.Project = &name
-			}
+			row.Project, row.Projects = ownerOf(match[*h.Project], labels[h.Host])
 			if p, ok := byTide[*h.Project]; ok && p.Name != "" {
 				row.TideName = &p.Name
 			}
@@ -84,6 +75,98 @@ func buildTraffic(r string, env *source.TideEnvelope[source.TideHosts], projects
 		t.Hosts = append(t.Hosts, row)
 	}
 	return t
+}
+
+// matchTide is, per Tide project, every Vista project its ID or an alias (a compose name) names.
+func matchTide(tide []source.TideHostProject, projects []string) map[string][]string {
+	out := map[string][]string{}
+	for _, p := range tide {
+		for _, name := range append([]string{p.ID}, p.Aliases...) {
+			if slices.Contains(projects, name) && !slices.Contains(out[p.ID], name) {
+				out[p.ID] = append(out[p.ID], name)
+			}
+		}
+	}
+	return out
+}
+
+// ownerOf picks a host's Vista project: the only match, or the one whose own labels list the host; otherwise every match.
+func ownerOf(matches, labelled []string) (*string, []string) {
+	if len(matches) == 1 {
+		return &matches[0], nil
+	}
+	var owners []string
+	for _, m := range matches {
+		if slices.Contains(labelled, m) {
+			owners = append(owners, m)
+		}
+	}
+	if len(owners) == 1 {
+		return &owners[0], nil
+	}
+	return nil, matches
+}
+
+// serviceHosts is a service's hostnames from its labels: its public address first, then its aliases.
+func serviceHosts(s source.MonitorService) []string {
+	out := []string{}
+	if s.PublicURL != nil {
+		if u, err := url.Parse(*s.PublicURL); err == nil && u.Hostname() != "" {
+			out = append(out, strings.ToLower(u.Hostname()))
+		}
+	}
+	for _, a := range s.HostAliases {
+		if a = strings.ToLower(a); a != "" && !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// hostLabels is, per hostname, the projects whose services list it in their labels.
+func hostLabels(p *source.SonarProjects) map[string][]string {
+	out := map[string][]string{}
+	if p == nil {
+		return out
+	}
+	for _, proj := range p.Projects {
+		for _, svc := range proj.Services {
+			for _, h := range serviceHosts(svc) {
+				if !slices.Contains(out[h], proj.Project) {
+					out[h] = append(out[h], proj.Project)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// TideIdentity is how Tide counts a Vista project: under its own ID, alone or together with others.
+type TideIdentity struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	SharedWith []string `json:"shared_with"` // the other Vista projects in the same Tide project
+}
+
+// tideIdentities is each Vista project's Tide project; one Tide doesn't know is left out.
+func tideIdentities(env *source.TideEnvelope[source.TideHosts], projects []string) map[string]*TideIdentity {
+	out := map[string]*TideIdentity{}
+	if env == nil {
+		return out
+	}
+	match := matchTide(env.Data.Projects, projects)
+	for _, p := range env.Data.Projects {
+		for _, name := range match[p.ID] {
+			t := &TideIdentity{ID: p.ID, Name: p.Name, SharedWith: []string{}}
+			for _, other := range match[p.ID] {
+				if other != name {
+					t.SharedWith = append(t.SharedWith, other)
+				}
+			}
+			out[name] = t
+		}
+	}
+	return out
 }
 
 // alignTrend puts a host's points on every bucket: a missing one is zero where covered, unknown (nil) where not.
@@ -107,14 +190,14 @@ func alignTrend(points []source.TideHostPoint, buckets []source.TideHostBucket, 
 	return out
 }
 
-// projectTraffic is a project's hosts, totals only.
+// projectTraffic is a project's hosts, totals only, with the ones it may share.
 func projectTraffic(t *Traffic, name string) []TrafficHost {
 	if t == nil {
 		return nil
 	}
 	var out []TrafficHost
 	for _, h := range t.Hosts {
-		if h.Project != nil && *h.Project == name {
+		if h.Project != nil && *h.Project == name || slices.Contains(h.Projects, name) {
 			h.EdgeTrend, h.OriginTrend = nil, nil
 			out = append(out, h)
 		}
