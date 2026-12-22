@@ -4,24 +4,34 @@ Vista is a private, read-only dashboard for Spark, the server Mobasity's project
 
 ## Features
 
-- See what needs attention first, in a banner and the browser tab's title: projects that are down or degraded, the server's own conditions such as a filling disk, failed deploys, projects whose deploys keep failing, log gaps, and sources that stopped answering or report problems of their own.
-- Follow Spark apart from the projects: its state and conditions, CPU, memory, swap, load, disk and network over time, sparkdb's connections and database sizes, disk use per project, a summary of every site's traffic at Cloudflare's edge and at the origin, log volume per service, and the state of the services every project relies on.
-- See every container with its state, health, restarts, CPU, memory against its limit, and network and disk traffic.
-- Open any project in a panel with its own address, starting with what's wrong: failing checks, stopped or unhealthy containers, failing deploys and error lines.
-- Sort and filter projects by state, how long they've been in it, version, last deploy, response time, uptime and errors.
-- Check each project's outside checks, 30- and 90-day uptime with coverage, daily history, resource use over time, storage, traffic per site and error counts.
-- Read deploys, health changes and log gaps on one timeline, with error and warning counts per hour, filtered by project, and open each deploy's steps and the output of the one that failed.
-- See each project's deploy state, the version it runs and its releases.
-- See error counts per project, repeated errors grouped together, and the newest error lines.
-- Search the logs every container wrote, see warnings and errors charted over the range, open a line's fields, and read the lines around it. Press / on any page to find a page, a view, a project or text in the logs.
-- Review availability, every incident in the last 30 days with when it began and ended and, for slow outside checks, where the slowest answer's time went, and the days each project was down or degraded.
-- Follow visitors across the projects in the Analytics pages: requests by client (browsers, automated agents, other and unknown), and browser page views, visitors and sessions over time with the previous period for comparison, each session's path through the pages and its events in order, where visitors came from, including AI products, and how they move between projects, events and sign-in decisions with filters, the paths answering the most errors, and how complete and fresh the collected data is. Traffic shows the audience figures, or every site's operational traffic at the edge and at the origin with its trend; a site whose project keeps it out of the audience figures is marked operational. Each project's panel shows its visitors for the chosen range.
-- See automated traffic by agent, category and operator, such as AI crawlers, search engines and assistants, with whether each agent's requests came from its operator's published addresses, and open any agent for the paths it fetched and its recent requests.
-- Compare requests at the origin with Cloudflare's estimate at the edge, always shown apart: what each served, how requests were classified, and what was left out of the audience figures.
-- Open any visitor from a list or session to see the addresses they were seen from, when, on which projects, and their sessions. Addresses appear only there, never in a list, chart or link.
-- See where each piece of information comes from, its version, how fresh it is, and what each source reports about its own health. Pages refresh every 30 seconds, but never while you're typing or reading something you opened. A source that can't be read is shown as unknown, never as zero or healthy, and anything shown from a source's older answer is marked stale where it appears.
+Pages are organized by what you want to find out, not by which service knows it.
 
-Vista collects and judges nothing itself: it shows what other services report. It reads [Sonar](https://github.com/lsariol/sonar) for states, uptime, the server and containers, [Blackbox](https://github.com/lsariol/blackbox) for logs and error counts, [Lighthouse](https://github.com/lsariol/lighthouse) for deploys and releases, and [Tide](https://github.com/lsariol/tide) for visitors, automated agents and traffic per site, through their read-only APIs, and only while a page is open. Without Lighthouse, it shows the container swaps Sonar saw instead; without Tide, the Analytics pages and the Spark page's traffic say it isn't connected. Data Tide doesn't collect, or didn't observe, is shown as not collected or unknown, never as zero. It has no controls: it can't deploy, restart, change settings or read secrets.
+**Monitor**
+
+- **Overview** answers "is anything wrong?" on one screen: what needs attention now, what recovered in the last 24 hours, what changed, the server's resources, every project's state, and the errors that repeat most.
+- **Projects** compares every project by state, version, uptime, response time, errors, memory and traffic, with sorting, a text filter and filters for type and health. Each project opens on a full page of its own: what's wrong with it, availability, incidents, containers and their use over time, storage, deploys with their steps, traffic, audience, errors and recent activity.
+- **Infrastructure** covers the server every project shares: its conditions, CPU, memory, swap, load, disk and network over time, every container with its limits and restarts, databases, storage per project, and the services the others depend on.
+
+**Investigate**
+
+- **Activity** is one timeline of deploys, health changes and log gaps, with error and warning counts above it. Selecting a stretch of the chart opens the logs of that time.
+- **Incidents** shows what's going on now, the history of the last 30 days, incidents that began together, and which projects were affected on which days.
+- **Logs** searches what every container wrote, by text, project, service, level, version and time. A line opens to its fields and to the lines around it.
+
+**Analyze**
+
+- **Analytics** follows visitors and automated clients across the projects: traffic and failing endpoints, audience, journeys through the pages, single events, where sessions came from, including AI products, bots and AI agents with whether their identity was verified, sign-ins and security actions, and a comparison of the projects. What the services logged and Cloudflare's estimate at the edge are always shown apart and never added.
+- Visitors' addresses appear only on a visitor's own page, never in a list, chart or link.
+
+**Trust**
+
+- **Data quality** says how far to believe the rest: whether Vista reaches each source, what each source reports about its own health, how fresh its data is, what's missing, and how full its storage is.
+
+Throughout, a measured zero, a figure that's unknown, one that isn't collected, one left out by design, an estimate and an answer that's out of date each look different. Everything that can be looked into links to where that's done. Filters and time ranges are kept in the address, so any view can be bookmarked or shared and the browser's Back button works. Press / on any page to find a page, a project, a site or text in the logs.
+
+Pages refresh by themselves, every 15 seconds for the server and projects, every 30 for Data quality and every 60 for Analytics, without moving the page or closing what you opened. The layout adapts to desktops, tablets and phones.
+
+Vista collects and judges nothing itself: it shows what other services report. It reads [Sonar](https://github.com/lsariol/sonar) for states, uptime, the server and containers, [Blackbox](https://github.com/lsariol/blackbox) for logs and error counts, [Lighthouse](https://github.com/lsariol/lighthouse) for deploys and releases, and [Tide](https://github.com/lsariol/tide) for visitors, automated agents and traffic per site, through their read-only APIs, and only while a page is open. Without Lighthouse, it shows the container swaps Sonar saw instead; without Tide, the Analytics pages say it isn't connected. Data Tide doesn't collect, or didn't observe, is shown as not collected or unknown, never as zero. It has no controls: it can't deploy, restart, change settings or read secrets.
 
 ## Requirements
 
@@ -109,7 +119,7 @@ The pages read Tide through Vista's own read-only API. Each route takes the same
 
 `from` and `to` are RFC 3339 times at most 366 days apart; `bucket=hour` covers at most 31 days. `traffic` is `browser`, `automated`, `other` or `unknown`; `agent` is an agent ID from the catalog; `category` is a category ID or `ai`; `verification` is `verified`, `failed` or `unverified`. Errors are `{"error": "...", "code": "..."}`: `400` for a parameter Vista refuses, `404` when Tide has no such project, visitor or session, `503` with code `not_connected` when Tide isn't set up, `503` with `Retry-After` when Tide is busy or unavailable, and `502` when it can't be reached. A session's ID can change when a late event arrives: the page then looks for the visitor's session that covers the same time.
 
-The Analytics pages read `hosts` to tell a project Tide has never read a request line for, whose origin figures are unknown rather than zero, and a project whose sites are operational-only, whose audience figures are empty by design. Operational traffic per site, under Analytics › Traffic and summarized on the Spark page, doesn't go through this API: Vista reads Tide's `/v1/hosts` itself, one request for every host, kept for five minutes per range, and puts it in `GET /api/v1/overview`. It counts every request, including those the audience figures leave out, such as monitors, and it marks hours imported from earlier history.
+The Analytics pages use `hosts` to tell a project Tide has never read a request line for, whose origin figures are unknown rather than zero, from one whose sites are operational-only, whose audience figures are empty by design. Traffic per site, on each project's page and under Analytics › Traffic, doesn't go through this API: Vista reads Tide's `/v1/hosts` itself, one request for every host, kept for five minutes per range, and puts it in `GET /api/v1/overview`. It counts every request, including those the audience figures leave out, such as monitors, and it marks hours imported from earlier history.
 
 ## Development
 
@@ -118,7 +128,16 @@ go test -race ./...
 docker build --target test .   # gofmt, vet and the tests, as before a deploy
 ```
 
-The dashboard is plain HTML, CSS and JavaScript in `internal/web/static`, built into the binary; there is no build step. The files are served under `/assets/<build>/`, where the build is a hash of their content, and may be cached for a year; the page itself is never cached. Every answer carries the build in `X-Vista-Build`, so a page left open reloads itself after a deploy, or offers a reload button while a form is being filled in or a panel is open. Every value from a source is put on the page as text, never as HTML, because log lines are untrusted.
+The dashboard is plain HTML, CSS and JavaScript in `internal/web/static`, built into the binary; there is no build step. The files are served under `/assets/<build>/`, where the build is a hash of their content, and may be cached for a year; the page itself is never cached. Every answer carries the build in `X-Vista-Build`, so a page left open reloads itself after a deploy, or offers a reload button while it's being used. Every value from a source is put on the page as text, never as HTML, because log lines are untrusted.
+
+The scripts in `internal/web/static` load in this order, each using the ones before it:
+
+| File | What's in it |
+|---|---|
+| `ui.js` | Building blocks: elements, formats, tables, charts, addresses and reading the API |
+| `app.js` | The frame: navigation, routing, refreshing, the time range and search |
+| `analytics.js` | The Analytics pages, and the traffic and audience parts of a project's page |
+| `pages.js` | Overview, Projects, Infrastructure, Activity, Incidents, Logs and Data quality |
 
 | Folder | What's in it |
 |---|---|
