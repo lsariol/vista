@@ -66,7 +66,6 @@ type Project struct {
 	Uptime30d      source.Uptime     `json:"uptime_30d"`
 	Uptime90d      source.Uptime     `json:"uptime_90d"`
 	Days           []source.SonarDay `json:"days"`
-	LastDeploy     *Deploy           `json:"last_deploy"`
 	Lighthouse     *DeployState      `json:"lighthouse"` // nil when Lighthouse can't be read or doesn't know it
 
 	Services []ProjectService `json:"services"` // nil when Sonar's detail can't be read
@@ -132,7 +131,6 @@ type Deploy struct {
 	Outcome string    `json:"outcome"` // ok, failed, timed out, rolled back
 	Step    *string   `json:"step,omitempty"`
 	Error   *string   `json:"error,omitempty"`
-	Trigger string    `json:"trigger,omitempty"`
 }
 
 // deployFrom is a container swap Sonar saw, as a Deploy.
@@ -147,7 +145,7 @@ var lighthouseOutcome = map[string]string{"succeeded": "ok", "failed": "failed",
 func deployFromLighthouse(d source.LighthouseDeployment) Deploy {
 	out := Deploy{Source: "Lighthouse", ID: d.ID, Project: d.Project, Started: d.StartedAt, Ended: d.FinishedAt,
 		Seconds: int(d.FinishedAt.Sub(d.StartedAt).Seconds()), To: d.Version, Outcome: lighthouseOutcome[d.Status],
-		Step: d.FailedStep, Error: d.Error, Trigger: d.Trigger}
+		Step: d.FailedStep, Error: d.Error}
 	if out.Outcome == "" {
 		out.Outcome = d.Status
 	}
@@ -253,7 +251,6 @@ type Host struct {
 	Points        []source.HostPoint `json:"points"`
 	Network       []source.NetSeries `json:"network"`
 	Deploys       []Deploy           `json:"deploys"`
-	DeploySource  string             `json:"deploy_source"` // Lighthouse, or Sonar when Lighthouse can't be read
 }
 
 // Errors is Blackbox's error counts for the range.
@@ -368,11 +365,6 @@ func BuildOverview(in Inputs) Overview {
 	}
 
 	sonarCurrent := in.Status != nil && in.StatusState.State == source.OK
-	dayDeploys := pickDeploys(in.DayDeploys, in.DayKnown, in.Day)
-	lastDeploy := map[string]Deploy{}
-	for _, d := range dayDeploys {
-		lastDeploy[d.Project] = d // oldest first, so the newest wins
-	}
 	lhByKey := map[string]source.LighthouseProject{}
 	if in.LHKnown {
 		for _, p := range in.Lighthouse {
@@ -409,9 +401,6 @@ func BuildOverview(in Inputs) Overview {
 			}
 			if !sonarCurrent {
 				row.LastKnown, row.State = row.State, Unknown
-			}
-			if d, ok := lastDeploy[p.Project]; ok {
-				row.LastDeploy = &d
 			}
 			if lp, ok := lhByKey[p.Project]; ok {
 				row.Lighthouse = &DeployState{State: lp.State, Mode: lp.DeployMode, Version: lp.DeployedVersion,
@@ -456,10 +445,6 @@ func BuildOverview(in Inputs) Overview {
 	}
 
 	o.Host = buildHost(in)
-	o.Host.DeploySource = "Sonar"
-	if in.DeploysKnown {
-		o.Host.DeploySource = "Lighthouse"
-	}
 	o.Infrastructure = buildInfra(o.Projects)
 	o.Containers = buildContainers(in.Projects)
 	if in.Databases != nil {
@@ -831,7 +816,7 @@ func buildAttention(in Inputs, o Overview) []Attention {
 	}
 	if in.GapsKnown && len(in.Gaps24h) > 0 {
 		add(Attention{Level: "info", Title: plural(len(in.Gaps24h), "possible log gap", "possible log gaps") + " in the last 24 hours",
-			Detail: "Lines may be missing while these lasted.", Source: "Blackbox", Link: "#/activity?kind=log_gap"})
+			Detail: "Lines may be missing while these lasted.", Source: "Blackbox", Link: "#/activity?kind=log_gap&range=24h"})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return levelRank[out[i].Level] < levelRank[out[j].Level] })
 	if out == nil {
@@ -886,8 +871,12 @@ func buildRecovered(in Inputs) []Attention {
 		out = append(out, Attention{Level: "info", Project: r.fixed.Project, Title: title, Detail: deployDetail(r.failed[len(r.failed)-1]),
 			Source: r.fixed.Source, At: &at, Link: failedDeploys(r.fixed.Project)})
 	}
-	for _, i := range incidentsFrom(in.DayStates, in.Status, in.Now) {
-		if i.Ongoing {
+	var current *source.SonarStatus
+	if in.StatusState.State == source.OK {
+		current = in.Status
+	}
+	for _, i := range incidentsFrom(in.DayStates, current, in.Now) {
+		if !i.Over {
 			continue
 		}
 		at := i.End

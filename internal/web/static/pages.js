@@ -2,7 +2,7 @@
 // Vista's operations pages: Overview, Projects, a project, Infrastructure, Activity, Incidents, Logs and Data quality.
 (() => {
   const V = window.Vista;
-  const { h, put, mark, status, projectStatus, LABEL, isNum, date, plural, fmtCount, fmtPct, fmtMs, fmtUptime, fmtBytes, fmtRate, fmtBits, fmtSpan, fmtFull, fmtTime,
+  const { h, put, mark, status, projectStatus, LABEL, isNum, date, plural, fmtCount, fmtPct, fmtMs, fmtUptime, fmtBytes, fmtRate, fmtBits, fmtSpan, fmtFull,
     ago, since, at, cap, dim, unknown, list, state, HOUR, DAY, OPS, rangeLabel, inRange, iso, href, go, note, a, projectHref, project, api, soft, cached, query,
     section, part, cols, figure, figures, facts, empty, hint, notice, failed, tag, more, choice, select, staleTag, staleOf, staleSources, ranking, meter, table, SERIES, ERR, WARN, chart, spark, dayStrip, tickTimes } = V;
 
@@ -123,9 +123,9 @@
       const i = Math.floor((Date.parse(b.start) - first) / step);
       if ((!name || b.project === name) && i >= 0 && i < n) { err[i].v += b.error; warn[i].v += b.warn; }
     }
-    return chart(id, { kind: 'columns', height, unit: errors.bucket === 'day' ? 'day' : 'time', bucket: step, from: first, to: first + n * step, label: 'Error and warning lines over time',
+    return chart(id, { kind: 'columns', height, unit: errors.bucket === 'day' ? 'day' : 'time', bucket: step, from: first, to: first + n * step, since: range.from, label: 'Error and warning lines over time',
       series: [{ name: 'Errors', color: ERR, points: err }, { name: 'Warnings', color: WARN, points: warn }], pickText: 'Click or drag to open these lines',
-      pick: (from, to) => { location.hash = href('logs', { from: iso(from), to: iso(to), project: name, level: 'warn' }); } });
+      pick: (from, to) => { location.hash = href('logs', { from: iso(Math.max(from, range.from)), to: iso(to), project: name, level: 'warn' }); } });
   }
 
   // ---------- Overview ----------
@@ -167,6 +167,10 @@
   const recoveredList = (items) => h('ul', { class: 'recovered' }, items.slice(0, 4).map((x) => h('li', null, mark('recovered', 10), x.link ? h('a', { href: x.link, tip: x.detail, 'data-fk': `rec-${x.title}` }, x.title) : h('span', { tip: x.detail }, x.title), h('span', { class: 'when' }, ago(x.at)))),
     items.length > 4 ? h('li', null, h('span'), a(href('activity', { range: '24h' }), `${items.length - 4} more`)) : null);
 
+  // calm says nothing needs attention, claiming no more than the sources tell.
+  const calm = (o) => (o.sources.every((x) => x.state === 'ok') && o.totals.total && o.totals.healthy === o.totals.total ? h('p', { class: 'fine' }, mark('healthy'), 'Nothing. Every source is answering and every project is healthy.')
+    : h('p', { class: 'fine' }, mark('info'), 'Nothing, as far as the connected sources report.'));
+
   V.page('overview', { title: 'Overview', ranges: OPS, async render({ range, signal }) {
     const [o, act] = await Promise.all([V.overview(range.key), soft(api(`/api/v1/activity?range=${range.key}`, { signal }))]);
     const n = o.host.now, cores = coreCount(o), pts = o.host.points, net = mainLink(o.host), d = n && n.disk, db = o.databases, t = o.totals;
@@ -183,7 +187,7 @@
         h('p', { class: 'verdict-facts' }, t.total ? a(href('projects'), `${t.healthy} of ${t.total} projects healthy`) : dim('Projects unknown'), running != null ? a(infra('containers'), `${plural(running, 'container')} running`) : null,
           a(href('sources'), `${answering} of ${connected} sources answering`), errs ? h('a', { href: logsHref({ level: 'error' }), 'data-fk': 'v-errors' }, errorTone(errors, `${plural(errors, 'error line')}`)) : dim('Errors unknown'), staleTag(staleOf(o, 'projects', 'containers', 'errors'))))),
       cols('two-wide',
-        section('Needs attention', { key: 'attention', cls: 'lead' }, lesser ? attentionList('attention', o.attention) : h('p', { class: 'fine' }, mark('healthy'), 'Nothing. Every source is answering and every project is healthy.'),
+        section('Needs attention', { key: 'attention', cls: 'lead' }, lesser ? attentionList('attention', o.attention) : calm(o),
           o.recovered.length ? part('Recovered in the last 24 hours', recoveredList(o.recovered)) : null),
         section('What changed', { key: 'changes', end: a(href('activity'), 'All activity'), stale: staleSources(act.value && act.value.sources) },
           act.err ? failed(act.err) : events.length ? h('ul', { class: 'events compact' }, events) : empty(`Nothing ${inRange(range)}, as far as the sources that answer know.`))),
@@ -305,7 +309,7 @@
       { key: 'start', label: 'Began', sort: (i) => Date.parse(i.start), first: 'desc', cell: (i) => at(i.start) },
       inProject ? null : { key: 'project', label: 'Project', sort: (i) => i.project, cell: (i) => project(i.project) },
       { key: 'state', label: 'State', sort: (i) => i.state, cell: (i) => status(i.state) },
-      { key: 'lasted', label: 'Lasted', num: true, sort: (i) => Date.parse(i.end) - Date.parse(i.start), cell: (i) => (i.ongoing ? [since(i.start), h('div', { class: 'under bad-text' }, 'ongoing')] : fmtSpan((Date.parse(i.end) - Date.parse(i.start)) / 1000)) },
+      { key: 'lasted', label: 'Lasted', num: true, sort: (i) => Date.parse(i.end) - Date.parse(i.start), cell: (i) => (i.ongoing ? [since(i.start), h('div', { class: 'under bad-text' }, 'ongoing')] : [fmtSpan((Date.parse(i.end) - Date.parse(i.start)) / 1000), i.over ? null : h('div', { class: 'under', tip: 'Sonar hasn\'t reported it operational since' }, 'recovery not seen')]) },
       { key: 'detail', label: 'What wasn\'t up', cell: (i) => [h('div', { class: 'detail' }, cause(i.detail) || dim('Sonar gave no detail')), together && together(i) ? h('div', { class: 'under' }, together(i)) : null] },
       { key: 'links', label: '', cell: (i) => h('a', { class: 'nowrap', 'data-fk': `il-${i.project}-${i.start}`, href: href('logs', { project: i.project, from: iso(Date.parse(i.start) - 3 * 60e3), to: iso(Math.min(Date.parse(i.end) + 3 * 60e3, Date.now())) }) }, 'Logs then') },
     ], incidents, { limit: inProject ? 5 : 25, none: 'None in the last 30 days.' });
@@ -409,7 +413,7 @@
     return { title: 'Infrastructure', sub, at: o.generated_at, body: [
       h('div', { class: `verdict small ${V.TONE[sp.state] || 'none'}`, 'data-key': 'verdict' }, mark(sp.state, 16), h('div', null, h('p', { class: 'verdict-said', role: 'status' }, sp.state === 'unknown' ? 'The server\'s state is unknown' : `The server is ${(LABEL[sp.state] || sp.state).toLowerCase()}`),
         h('p', { class: 'verdict-facts' }, n ? h('span', null, 'up for ', since(n.booted_at)) : dim('Sonar hasn\'t read it'), n ? h('span', null, 'read ', ago(n.read_at)) : null, ...sp.reasons.map((x) => h('span', null, x)), staleTag(staleOf(o, 'host'))))),
-      sp.conditions.length ? section('Conditions', { key: 'conditions', cls: 'lead' }, h('ul', { class: 'attention' }, sp.conditions.map((c) => h('li', null, mark('degraded'), h('div', null, h('div', { class: 'what' }, c.message)), h('div', { class: 'when' }, h('span', null, 'since '), at(c.since)))))) : null,
+      sp.conditions.length ? section('Conditions', { key: 'conditions', cls: 'lead' }, h('ul', { class: 'attention' }, sp.conditions.map((c) => h('li', null, mark(c.level === 'critical' ? 'down' : 'degraded'), h('div', null, h('div', { class: 'what' }, c.message)), h('div', { class: 'when' }, h('span', null, 'since '), at(c.since)))))) : null,
       V.jumps([['host', 'Host'], ['storage', 'Storage'], ['network', 'Network'], ['databases', 'Databases'], ['containers', 'Containers'], ['services', 'Services']]),
       section('Host', { key: 'host', sub: rangeLabel(o.host.range), stale: staleOf(o, 'host') }, n ? figures(figure('CPU', fmtPct(n.cpu_pct), cores ? `${(n.cpu_pct / 100 * cores).toFixed(1)} of ${cores} cores busy` : 'now'),
         figure('Load', h('span', { class: cores && n.load1 > cores ? 'warn-text' : '', tip: 'Processes running or waiting, averaged over one minute. Above the core count, work waits' }, n.load1.toFixed(2)), `5 min ${n.load5.toFixed(2)}, 15 min ${n.load15.toFixed(2)}`),
@@ -443,6 +447,9 @@
     const name = params.get('project') || '', kind = params.get('kind') || '';
     const mine = x.events.filter((e) => !name || e.project === name), rows = mine.filter((e) => !kind || e.kind === kind || (kind === 'deploy' && e.kind === 'deploy_failed'));
     const count = (k) => mine.filter((e) => e.kind === k).length, errs = errorTotals(x.errors, name);
+    // tally counts a kind of event, unknown rather than zero when none of its sources can be read.
+    const gone = (id) => x.sources.some((y) => y.id === id && (y.state === 'unavailable' || y.state === 'not_connected'));
+    const tally = (n, ...ids) => (!n && ids.every(gone) ? unknown(ids.length > 1 ? 'Neither Lighthouse nor Sonar can be read, so this is unknown' : NOT_READ[ids[0]]) : fmtCount(n)), failures = count('deploy_failed'), deploys = count('deploy') + failures;
     // Events under a heading for each local day, newest first.
     const days = [];
     for (const e of rows.slice(0, state.shown.activity || 120)) { const day = new Date(e.at).toDateString(); if (!days.length || days[days.length - 1].day !== day) days.push({ day, events: [] }); days[days.length - 1].events.push(e); }
@@ -450,7 +457,7 @@
     return { title: 'Activity', sub: 'Deploys, health changes and log gaps, in the order they happened', at: x.generated_at,
       tools: select('Project', [['', 'Every project'], ...x.projects.map((p) => [p, p])], name, (v) => go({ project: v })), body: [
         ...sourceNotices(x.sources),
-        figures(figure('Deploys', fmtCount(count('deploy') + count('deploy_failed')), count('deploy_failed') ? h('span', { class: 'bad-text' }, `${count('deploy_failed')} failed`) : 'none failed'), figure('Health changes', fmtCount(count('state')), 'down or degraded', href('incidents', { project: name })), figure('Log gaps', fmtCount(count('log_gap')), 'lines may be missing'),
+        figures(figure('Deploys', tally(deploys, 'lighthouse', 'sonar'), failures ? h('span', { class: 'bad-text' }, `${failures} failed`) : deploys ? 'none failed' : ''), figure('Health changes', tally(count('state'), 'sonar'), 'down or degraded', href('incidents', { project: name })), figure('Log gaps', tally(count('log_gap'), 'blackbox'), 'lines may be missing'),
           figure('Error lines', errs ? errorTone(errs.error, fmtCount(errs.error)) : unknown(NOT_READ.blackbox), errs ? plural(errs.warn, 'warning') : '', errs ? logsHref({ project: name, level: 'error' }) : null)),
         x.errors && range.key !== '1h' ? section('Errors and warnings', { key: 'errors', sub: `per ${x.errors.bucket}${name ? `, ${name}` : ''}`, stale: staleSources(x.sources) }, errorChart('activity-errors', x.errors, range, name, { height: 110 })) : null,
         section('Timeline', { key: 'timeline', sub: `${plural(rows.length, 'event')}, newest first` }, h('div', { class: 'filters' }, choice('Kind', [['', 'All'], ['deploy', 'Deploys'], ['deploy_failed', 'Failed deploys'], ['state', 'Health'], ['log_gap', 'Log gaps']], kind, (v) => go({ kind: v }))),
@@ -466,7 +473,10 @@
     const o = ov.value, name = params.get('project') || '', which = params.get('state') || '', view = params.get('view') || '';
     // Only Sonar's latest answer says what's active: an old one leaves it unknown rather than zero.
     const current = !!(o && o.projects.length && !o.projects.some((p) => p.last_known)), all = inc.incidents || [];
-    const active = current ? o.projects.filter((p) => (p.state === 'down' || p.state === 'degraded') && (!name || p.name === name)) : null;
+    const now = current ? o.projects.filter((p) => !name || p.name === name) : [], active = now.filter((p) => p.state === 'down' || p.state === 'degraded'), unsure = now.filter((p) => p.state === 'unknown');
+    // calmly says no trouble is known, without calling an unknown project well.
+    const calmly = () => (!now.length ? h('p', { class: 'fine' }, mark('unknown'), `Unknown: Sonar doesn't report ${name}.`) : unsure.length ? h('p', { class: 'fine' }, mark('unknown'), name ? `${name}'s state is unknown.` : unsure.length === now.length ? 'Unknown: Sonar has no current state for any project.' : 'No project is known to be down or degraded.')
+      : h('p', { class: 'fine' }, mark(name ? now[0].state : 'healthy'), !name ? 'No project is down or degraded.' : now[0].state === 'updating' ? `${name} is updating.` : `${name} is up.`));
     const rows = all.filter((i) => (!name || i.project === name) && (!which || i.state === which)), mine = all.filter((i) => !name || i.project === name);
     const lasted = (i) => (Date.parse(i.end) - Date.parse(i.start)) / 1000, down = sum(mine.filter((i) => i.state === 'down'), lasted), worse = sum(mine.filter((i) => i.state === 'degraded'), lasted);
     const projects = [...new Set([...all.map((i) => i.project), ...inc.availability.map((x) => x.project)])].sort();
@@ -484,9 +494,9 @@
     return { title: 'Incidents', sub: 'When projects were down or degraded. Incidents cover the last 30 days, the daily history the last 90.', at: inc.generated_at,
       tools: select('Project', [['', 'Every project'], ...projects.map((p) => [p, p])], name, (v) => go({ project: v })), body: [
         ...sourceNotices(inc.sources),
-        section('Now', { key: 'now', cls: 'lead' }, !active ? h('p', { class: 'fine' }, mark('unknown'), 'Unknown: Sonar\'s current states can\'t be read. What follows is its last answer.') : active.length ? h('ul', { class: 'attention' }, active.map((p) => h('li', null, mark(p.state, 10),
+        section('Now', { key: 'now', cls: 'lead' }, !current ? h('p', { class: 'fine' }, mark('unknown'), 'Unknown: Sonar\'s current states can\'t be read. What follows is its last answer.') : active.length ? h('ul', { class: 'attention' }, active.map((p) => h('li', null, mark(p.state, 10),
           h('div', null, h('div', { class: 'what' }, project(p.name), ` is ${p.state}`), h('div', { class: 'why' }, (all.find((i) => i.project === p.name && i.ongoing) || {}).detail || problemsOf(p, (o.containers || []).filter((c) => c.project === p.name)).map((x) => x.title).join(', ') || 'Its page has the detail')), h('div', { class: 'when' }, h('span', null, 'for '), since(p.state_since)))))
-          : h('p', { class: 'fine' }, mark('healthy'), name ? `${name} is up.` : 'No project is down or degraded.')),
+          : calmly(), !name && unsure.length && unsure.length < now.length ? hint('Sonar has no current state for ', list(unsure.map((p) => project(p.name))), '.') : null),
         inc.incidents ? figures(figure('Incidents, 30 days', fmtCount(mine.length), `in ${plural(new Set(mine.map((i) => i.project)).size, 'project')}`), figure('Time down, 30 days', fmtSpan(down), name ? 'in all' : 'added up over projects'), figure('Time degraded, 30 days', fmtSpan(worse), name ? 'in all' : 'added up over projects'),
           !name && inc.overall_30d ? figure('Public projects up, 30 days', fmtUptime(inc.overall_30d), `${Math.round(inc.overall_30d.coverage_pct)}% observed`) : null) : empty('Sonar\'s state changes can\'t be read.'),
         section('Projects in trouble each day', { key: 'days', sub: 'Last 90 days, UTC' }, chart('incident-days', { kind: 'columns', unit: 'day', bucket: DAY, from: first, to: end, height: 130, label: 'Projects down or degraded each day', shades, series: [{ name: 'Down', color: ERR, points: perDown }, { name: 'Degraded', color: WARN, points: perWorse }] })),
@@ -535,7 +545,7 @@
     if (around) {
       const c = await api(`/api/v1/logs/${encodeURIComponent(around)}/context?before=30&after=30`, { signal }), hit = c.records.find((r) => r.id === c.target);
       const t = hit && Date.parse(hit.ts);
-      return { title: 'Line in context', crumbs: [['Logs', href('logs')]], sub: 'The same container, 30 lines either side', body: [section(hit ? fmtFull(hit.ts) : 'Lines', { key: 'context', end: hit ? a(href('logs', { project: hit.project, from: iso(t - 10 * 60e3), to: iso(t + 10 * 60e3) }), 'Everything it logged then') : null }, h('div', { class: 'logs' }, c.records.map((r) => logRow(r, { target: r.id === c.target }))))] };
+      return { title: 'Line in context', crumbs: [['Logs', href('logs')]], sub: 'The same container, 30 lines either side', body: [section(hit ? fmtFull(hit.ts) : 'Lines', { key: 'context', end: hit ? a(href('logs', { project: hit.project, service: hit.service, from: iso(t - 10 * 60e3), to: iso(t + 10 * 60e3) }), 'Everything it logged then') : null }, h('div', { class: 'logs' }, c.records.map((r) => logRow(r, { target: r.id === c.target }))))] };
     }
     const f = Object.fromEntries(['q', 'project', 'service', 'level', 'version', 'stream', 'order'].map((k) => [k, params.get(k) || ''])), fields = params.getAll('field').filter((x) => x.includes('=')).slice(0, 5);
     const window = range.key ? { range: range.key } : { from: iso(range.from), to: iso(range.to) }, search = { ...f, field: fields, ...window, limit: 100 };
@@ -592,7 +602,7 @@
       const seen = o.projects.filter((p) => p.uptime_30d.coverage_pct < 95).sort((x, y) => x.uptime_30d.coverage_pct - y.uptime_30d.coverage_pct);
       const lh = o.projects.filter((p) => p.lighthouse), src = (id) => o.sources.find((x) => x.id === id) || { state: 'not_connected', name: cap(id) };
       return { title: 'Data quality', sub: 'Whether the sources answer, how fresh and complete their data is, and what Vista can\'t know', at: o.generated_at, body: [
-        h('div', { class: `verdict small ${V.TONE[tone]}`, 'data-key': 'verdict' }, mark(tone, 16), h('div', null, h('p', { class: 'verdict-said', role: 'status' }, bad.length ? `${bad.map((x) => x.name).join(' and ')} ${bad.length === 1 ? 'isn\'t' : 'aren\'t'} answering` : told.length ? 'Every source answers, but some report problems' : 'Every source answers, and none reports a problem'),
+        h('div', { class: `verdict small ${V.TONE[tone]}`, 'data-key': 'verdict' }, mark(tone, 16), h('div', null, h('p', { class: 'verdict-said', role: 'status' }, bad.length ? `${bad.map((x) => x.name).join(' and ')} ${bad.length === 1 ? 'isn\'t' : 'aren\'t'} answering` : `Every ${connected.length < o.sources.length ? 'connected ' : ''}source answers, ${told.length ? 'but some report problems' : 'and none reports a problem'}`),
           h('p', { class: 'verdict-facts' }, h('span', null, bad.length ? 'Last answers are shown with their age, and live states as unknown, never as healthy' : `${connected.length} of ${o.sources.length} sources connected`)))),
         V.jumps([['all', 'Sources'], ['sonar', 'Sonar'], ['blackbox', 'Blackbox'], lh.length ? ['lighthouse', 'Lighthouse'] : null, ['tide', 'Tide'], ['unattributed', 'Unattributed']]),
         section('Sources', { key: 'all' }, table('sources', [{ key: 'name', label: 'Source', cell: (x) => [a(href('sources', { section: x.id }), x.name), h('div', { class: 'under' }, versions[x.id] ? `version ${versions[x.id]}` : 'version not reported')] }, { key: 'state', label: 'Connection', tip: 'Whether Vista can read it', cell: (x) => [status(x.state), x.detail && x.state !== 'ok' ? h('div', { class: 'under' }, x.detail) : null] },

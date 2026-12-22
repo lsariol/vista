@@ -205,26 +205,34 @@ func states(w http.ResponseWriter, r *http.Request) {
 	}
 	from := now.Add(-span)
 	trouble := map[string][][3]any{ // state, minutes ago it began, minutes it lasted
-		"dibs": {{"down", 14, 14}, {"down", 6 * 1440, 32}},
-		"lys":  {{"degraded", 300, 25}, {"down", 3 * 1440, 4}},
+		"dibs": {{"down", 6 * 1440, 32}, {"degraded", 18, 4}, {"down", 14, 14}},
+		"lys":  {{"down", 3 * 1440, 4}, {"degraded", 300, 25}},
 		"plop": {{"down", 20 * 1440, 90}, {"down", 9 * 1440, 6}},
 		// Three projects down at once, as when Sonar's own connection fails.
-		"rill-web": {{"degraded", 400, 6}, {"down", 9 * 1440, 6}},
+		"rill-web": {{"down", 9 * 1440, 6}, {"degraded", 400, 6}},
 		"marquee":  {{"down", 9*1440 - 1, 5}},
 	}
 	var out []map[string]any
 	for name, ts := range trouble {
 		var sp []map[string]any
+		up := from // when the operational stretch before the next trouble began
 		for _, t := range ts {
 			start := now.Add(-time.Duration(t[1].(int)) * time.Minute)
 			if start.Before(from) {
 				continue
 			}
 			end := start.Add(time.Duration(t[2].(int)) * time.Minute)
+			if start.After(up) {
+				sp = append(sp, map[string]any{"state": "operational", "start": up, "end": start})
+			}
+			up = end
 			cause := []map[string]any{{"service": name, "state": t[0], "minutes": t[2]}}
 			checks := []map[string]any{{"service": name, "url": "https://" + name + ".mobasity.com", "state": t[0], "failures": t[2], "slow": 3, "last_error": "502 Bad Gateway",
 				"slowest": map[string]any{"at": start.Add(2 * time.Minute), "ms": 2640, "dns_ms": 18, "connect_ms": 2410, "tls_ms": 96, "wait_ms": 104, "read_ms": 12}}}
 			sp = append(sp, map[string]any{"state": t[0], "start": start, "end": end, "observed_minutes": t[2], "services": cause, "checks": checks})
+		}
+		if now.After(up) {
+			sp = append(sp, map[string]any{"state": "operational", "start": up, "end": now})
 		}
 		if sp != nil {
 			out = append(out, map[string]any{"project": name, "spans": sp})

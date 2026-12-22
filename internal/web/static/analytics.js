@@ -2,8 +2,14 @@
 // Vista's analytics, from Tide: its own pages, and the parts the project and data-quality pages show. An address appears only on its visitor's page.
 (() => {
   const V = window.Vista;
-  const { h, put, mark, status, isNum, date, plural, fmtCount, fmtPct, fmtMs, fmtBytes, fmtSpan, fmtTime, fmtFull, fmtDay, ago, agoText, at, cap, share, dim, unknown, list, state, DAY, HOUR, rangeLabel, iso, href, go, a, projectHref,
+  const { h, put, mark, status, isNum, date, plural, fmtCount, fmtPct, fmtMs, fmtBytes, fmtSpan, fmtTime, fmtFull, fmtDay, ago, agoText, at, cap, share, dim, unknown, list, state, DAY, HOUR, rangeLabel, iso, go, a, projectHref,
     api, soft, cached, query, section, part, cols, figure, figures, facts, empty, hint, notice, failed, tag, more, choice, select, ranking, meter, table, tickTimes, SERIES, ERR, WARN, chart, spark } = V;
+
+  // href keeps the project a view is filtered by on links to other views, as V.href keeps the range, unless they name their own.
+  const href = (path, params = {}) => {
+    const { segs, params: now } = V.here(), kept = segs[0] === 'analytics' && path.startsWith('analytics') && !('project' in params) && now.get('project');
+    return V.href(path, kept ? { ...params, project: kept } : params);
+  };
 
   // Each measure has one color everywhere; the sets drawn together were checked for color-blind separation.
   const C = { requests: SERIES[0], automated: SERIES[2], pages: SERIES[3], visitors: SERIES[4], errors: ERR, client: WARN };
@@ -106,24 +112,24 @@
   const places = new Intl.DisplayNames([], { type: 'region', fallback: 'code' });
   const country = (code) => { try { return /^[A-Z]{2}$/.test(code) ? places.of(code) : cap(code); } catch { return code; } };
   // clientsOf splits requests by the kind of client that sent them.
-  const clientsOf = (id, c) => { const all = Object.keys(CLASS).reduce((n, k) => n + c[k], 0); return ranking(id, Object.keys(CLASS).map((k) => ({ name: CLASS[k], value: c[k], to: href('analytics/events', { kind: 'http', traffic: k }) })), { fmt: (n) => `${fmtCount(n)}, ${share(n, all)}` }); };
+  const clientsOf = (id, c, keep) => { const all = Object.keys(CLASS).reduce((n, k) => n + c[k], 0); return ranking(id, Object.keys(CLASS).map((k) => ({ name: CLASS[k], value: c[k], to: href('analytics/events', { ...keep, kind: 'http', traffic: k }) })), { fmt: (n) => `${fmtCount(n)}, ${share(n, all)}` }); };
   // answers is requests by status class; client errors are ordinary, server errors are colored.
   const answers = (id, items) => ranking(id, (items || []).map((x) => ({ name: { '1xx': '1xx informational', '2xx': '2xx success', '3xx': '3xx redirect', '4xx': '4xx client error', '5xx': '5xx server error' }[x.name] || cap(x.name), value: x.count, tone: x.name === '5xx' ? 'bad' : x.name === '4xx' ? 'warn' : '' })));
-  // routeCell is a path, opening the requests to it.
-  const routeCell = (r) => h('a', { class: 'mono wrap-any', href: href('analytics/events', { kind: 'http', host: r.host, path: r.path }), 'data-fk': `rt-${r.host}${r.path}`, tip: r.route && r.route !== r.path ? `Route ${r.route}` : '' }, `${r.host || ''}${r.path}`);
+  // routeCell is a path, opening the requests to exactly it, from the clients keep names.
+  const routeCell = (keep) => (r) => h('a', { class: 'mono wrap-any', href: href('analytics/events', { ...keep, kind: 'http', host: r.host, path: r.path, exact: '1' }), 'data-fk': `rt-${r.host}${r.path}`, tip: r.route && r.route !== r.path ? `Route ${r.route}` : '' }, `${r.host || ''}${r.path}`);
   // logsOf is the log lines that mention a path.
   const logsOf = (r) => a(href('logs', { q: r.path, project: ownerOf(r.host) }), 'Logs');
   // ownerOf is the project whose label lists a site, when one certainly does.
   const ownerOf = (host) => { const t = state.overview && state.overview.traffic, x = t && t.hosts.find((y) => y.host === host); return x && x.project ? x.project : ''; };
   // failing is the paths answered with errors, server errors first.
-  function failing(id, routes, limit = 10) {
+  function failing(id, routes, limit, keep) {
     if (!routes) return empty('This version of Tide doesn\'t report failing paths.');
-    return table(id, [{ key: 'path', label: 'Path', sort: (r) => r.path, cell: routeCell }, { key: 'e5', label: 'Server errors', num: true, tip: '5xx answers', sort: (r) => r.responses_5xx, cell: (r) => h('span', { class: r.responses_5xx ? 'bad-text' : '' }, fmtCount(r.responses_5xx)) },
+    return table(id, [{ key: 'path', label: 'Path', sort: (r) => r.path, cell: routeCell({ ...keep, answer: 'failed' }) }, { key: 'e5', label: 'Server errors', num: true, tip: '5xx answers', sort: (r) => r.responses_5xx, cell: (r) => h('span', { class: r.responses_5xx ? 'bad-text' : '' }, fmtCount(r.responses_5xx)) },
       { key: 'e4', label: 'Client errors', num: true, tip: '4xx answers, such as a page that doesn\'t exist. Ordinary on the internet, and not a security event by themselves', sort: (r) => r.responses_4xx, cell: (r) => fmtCount(r.responses_4xx) }, { key: 'all', label: 'Requests', num: true, sort: (r) => r.requests, cell: (r) => fmtCount(r.requests) }, { key: 'logs', label: '', cell: logsOf }],
     routes, { limit, none: 'No request was answered with an error in this range.' });
   }
   // busiest is the paths asked for most.
-  const busiest = (id, routes, limit = 10) => table(id, [{ key: 'path', label: 'Path', sort: (r) => r.path, cell: routeCell }, { key: 'all', label: 'Requests', num: true, sort: (r) => r.requests, cell: (r) => fmtCount(r.requests) }, { key: 'pv', label: 'Page views', num: true, tip: 'Pages browsers opened', sort: (r) => r.page_views, cell: (r) => fmtCount(r.page_views) },
+  const busiest = (id, routes, limit, keep) => table(id, [{ key: 'path', label: 'Path', sort: (r) => r.path, cell: routeCell(keep) }, { key: 'all', label: 'Requests', num: true, sort: (r) => r.requests, cell: (r) => fmtCount(r.requests) }, { key: 'pv', label: 'Page views', num: true, tip: 'Pages browsers opened', sort: (r) => r.page_views, cell: (r) => fmtCount(r.page_views) },
     { key: 'err', label: '4xx / 5xx', num: true, hide: 's', sort: (r) => r.responses_5xx ?? null, cell: (r) => (isNum(r.responses_5xx) ? `${fmtCount(r.responses_4xx)} / ${fmtCount(r.responses_5xx)}` : unknown('This version of Tide doesn\'t count errors per path')) }], routes, { limit });
   // latency is the time the services took, in its usual percentiles.
   const latency = (l) => (isNum(l.p50) ? facts(['Half answered within', fmtMs(l.p50)], ['95% within', fmtMs(l.p95)], ['99% within', fmtMs(l.p99)], ['Timed requests', fmtCount(l.samples)]) : empty('No timed requests in this range.'));
@@ -178,12 +184,19 @@
       return { title: def.title, sub: def.sub, at: r.env && r.env.generated_at, ...r, tools: [filter, r.tools], body: [limit ? limit.note : null, coverage(r.env), ...r.body] };
     } });
   }
+  // onlyOperational is whether every site of a Tide project is kept out of the audience figures: by the labels Tide read, or Sonar's for a site it lists none for.
+  function onlyOperational(p, listed) {
+    const marks = new Map(), members = state.overview ? state.overview.projects.filter((x) => x.tide && x.tide.id === p.id) : [];
+    for (const s of members.flatMap((x) => x.services || [])) for (const host of s.hosts) marks.set(host, s.analytics);
+    for (const x of listed) if (x.analytics) marks.set(x.host, x.analytics);
+    return p.hosts.length > 0 && p.hosts.every((x) => marks.get(x) === 'operational-only');
+  }
   // limitOf is why a chosen project's audience figures can't be shown, so its view gives the reason instead of zeros.
   function limitOf(id) {
     const o = state.overview, p = projects.find((x) => x.id === id), kind = p && p.instrumentation ? p.instrumentation.state : '';
-    const sitesOf = o ? o.projects.filter((x) => x.tide && x.tide.id === id).flatMap((x) => (x.services || []).filter((y) => y.hosts.length)) : [], seen = o && o.traffic ? o.traffic.hosts.filter((x) => x.tide_project === id) : [];
+    const seen = o && o.traffic ? o.traffic.hosts.filter((x) => x.tide_project === id) : [];
     const all = a(href('analytics/traffic', { view: 'operational', project: id, traffic: '', agent: '', verification: '', category: '' }), 'Every request it got');
-    if (sitesOf.length && sitesOf.every((x) => x.analytics === 'operational-only')) return { why: 'operational', note: notice('info', `${projectName(id)} is operational only.`, 'Its labels keep its requests out of the audience figures, so there are none here by design. ', all) };
+    if (p && onlyOperational(p, seen)) return { why: 'operational', note: notice('info', `${projectName(id)} is operational only.`, 'Its labels keep its requests out of the audience figures, so there are none here by design. ', all) };
     if (kind === 'none' || (seen.length && seen.every((x) => !x.origin))) return { why: 'unlogged', note: notice('info', `${projectName(id)} isn't measured at the origin.`, `${NOT_LOGGED}. `, all) };
     if (kind === 'legacy') return { why: 'legacy', note: notice('info', `${projectName(id)}'s visitors are unknown.`, `${LEGACY}. `, a(href('analytics/traffic', { project: id }), 'Its requests and errors')) };
     return null;
@@ -219,6 +232,9 @@
     const before = params.get('compare') === '1';
     const [env, tr, prev] = await Promise.all([get('overview', { project, bucket: range.bucket }), soft(get('transitions', { project })), before ? soft(get('overview', { project, bucket: range.bucket, from: iso(range.from - range.span), to: iso(range.from) })) : null]);
     const d = env.data, en = d.engagement, au = d.automated;
+    // A project whose lines don't say who asked has unknown visitors, not none.
+    const legacy = (p) => { const x = projects.find((y) => y.id === p.id); return !!(x && x.instrumentation && x.instrumentation.state === 'legacy'); };
+    const people = (k, cell) => ({ sort: (p) => (legacy(p) ? null : p[k]), cell: (p) => (legacy(p) ? unknown(LEGACY) : cell(p)) });
     return { env, body: [
       figures(figure('Visitors', fmtCount(en.visitors.value), en.visitors.unit === 'visitor_windows' ? h('span', { tip: 'The range spans several 90-day windows, and one person is a new visitor in each' }, `over ${en.visitors.windows.length} windows`) : ofBrowsers, href('analytics/audience')), figure('Sessions', fmtCount(en.sessions_started.current), change(en.sessions_started), href('analytics/journeys')),
         figure('Page views', fmtCount(en.page_views.current), change(en.page_views)), figure('Requests', fmtCount(d.requests.current), change(d.requests), href('analytics/traffic')), figure('Automated', isNum(au.share_of_requests) ? share(au.share_of_requests, 1) : fmtCount(au.requests.current), plural(au.requests.current, 'request'), href('analytics/agents')),
@@ -227,8 +243,8 @@
         trend('an-requests', env, d.trend, range, [['requests', 'Requests', C.requests], ['automated_requests', 'Automated', C.automated], ['page_views', 'Page views', C.pages]], { previous: prev && prev.value ? prev.value.data.trend : null }), prev && prev.err ? failed(prev.err) : null),
       cols('two', section('Visitors', { key: 'visitors', sub: ofBrowsers, end: a(href('analytics/audience'), 'Audience') }, trend('an-visitors', env, d.trend, range, [['visitors', 'Visitors', C.visitors]], { height: 130 })),
         section('Errors answered', { key: 'errors', end: a(href('analytics/traffic', { section: 'failing' }), 'Failing endpoints') }, trend('an-errors', env, d.trend, range, [['responses_5xx', 'Server errors', C.errors], ['responses_4xx', 'Client errors', C.client]], { height: 130 }))),
-      cols('two-wide', section('Projects', { key: 'projects', end: a(href('analytics/projects', { project: '' }), 'Compare projects') }, table('an-top', [{ key: 'name', label: 'Project', sort: (p) => p.name, cell: (p) => projectLink(p.id, { section: 'traffic' }) }, { key: 'visitors', label: 'Visitors', num: true, sort: (p) => p.visitors, cell: (p) => fmtCount(p.visitors) },
-        { key: 'sessions', label: 'Sessions', num: true, sort: (p) => p.sessions_started, cell: (p) => a(href('analytics/journeys', { project: p.id }), fmtCount(p.sessions_started)) }, { key: 'pv', label: 'Page views', num: true, sort: (p) => p.page_views, cell: (p) => fmtCount(p.page_views) }, { key: 'req', label: 'Requests', num: true, sort: (p) => p.requests, cell: (p) => fmtCount(p.requests) },
+      cols('two-wide', section('Projects', { key: 'projects', end: a(href('analytics/projects', { project: '' }), 'Compare projects') }, table('an-top', [{ key: 'name', label: 'Project', sort: (p) => p.name, cell: (p) => projectLink(p.id, { section: 'traffic' }) }, { key: 'visitors', label: 'Visitors', num: true, ...people('visitors', (p) => fmtCount(p.visitors)) },
+        { key: 'sessions', label: 'Sessions', num: true, ...people('sessions_started', (p) => a(href('analytics/journeys', { project: p.id }), fmtCount(p.sessions_started))) }, { key: 'pv', label: 'Page views', num: true, ...people('page_views', (p) => fmtCount(p.page_views)) }, { key: 'req', label: 'Requests', num: true, sort: (p) => p.requests, cell: (p) => fmtCount(p.requests) },
         { key: 'e5', label: '5xx', num: true, tip: 'Server errors', sort: (p) => p.responses_5xx, cell: (p) => h('span', { class: p.responses_5xx ? 'bad-text' : '' }, fmtCount(p.responses_5xx)) }], d.top_projects.filter((p) => p.requests), { limit: 10, none: 'No project had requests in this range.' }),
       hint('Projects without audience requests in this range aren\'t listed: they had none, or none are counted. Compare projects says which.')), section('Clients', { key: 'clients', sub: 'by the User-Agent they declare' }, clientsOf('an-clients', d.traffic_classes), hint(`${fmtCount(d.requests_excluded)} more requests were left out: monitors, private networks and operational-only sites.`))),
       cols('three', section('Where sessions came from', { key: 'sources', end: a(href('analytics/acquisition'), 'Acquisition') }, ranking('an-ref', d.top_referrers.map((x) => ({ name: x.name, value: x.count })), { limit: 5 }), d.ai_referrals.length ? part('AI products', ranking('an-ai', d.ai_referrals.map((x) => ({ name: x.name, value: x.sessions })), { limit: 4 })) : null),
@@ -260,16 +276,16 @@
         section('Traffic per site', { key: 'sites', sub: `${rangeLabel(t.range)}, monitors and excluded requests included` }, sites('sites', { ...t, hosts }), hint('The edge is Cloudflare\'s estimate, with what its cache answered; the origin is what the services logged. They count different things and are never added.'),
           known < hours ? hint(`Without edge figures for ${plural(hours - known, 'hour')} of this range: unknown, not zero.`) : null, old ? hint(`An earlier collector covered ${plural(old, 'hour')}, and kept only requests, server errors and bytes.`) : null, !ec.detailed_from ? hint('Tide\'s edge source is off or hasn\'t read yet.') : null)] };
     }
-    const cq = clientQuery(params), env = await get('traffic', { project, bucket: range.bucket, ...cq }), t = env.data, chosen = Object.values(cq).some(Boolean);
+    const cq = clientQuery(params), env = await get('traffic', { project, bucket: range.bucket, ...cq }), t = env.data, chosen = Object.values(cq).some(Boolean), to = (extra) => href('analytics/events', { ...cq, kind: 'http', ...extra });
     const // Totals come from the answer's own counts: its first bucket can start before the range.
       answered = (k) => { const x = (t.status_classes || []).find((y) => y.name === k); return x ? x.count : 0; }, total = Object.values(t.traffic_classes).reduce((n, x) => n + x, 0), e4 = answered('4xx'), e5 = answered('5xx');
     return { env, body: [view, clientFilters(params, ['traffic', 'agent', 'verification']),
-      figures(figure('Requests', fmtCount(total), chosen ? 'from the chosen clients' : 'audience, at the origin'), figure('Server errors', h('span', { class: e5 ? 'bad-text' : '' }, fmtCount(e5)), `${share(e5, total)} of requests`, href('analytics/events', { kind: 'http', answer: 'server' })), figure('Client errors', fmtCount(e4), `${share(e4, total)} of requests`, href('analytics/events', { kind: 'http', answer: 'failed' })),
+      figures(figure('Requests', fmtCount(total), chosen ? 'from the chosen clients' : 'audience, at the origin'), figure('Server errors', h('span', { class: e5 ? 'bad-text' : '' }, fmtCount(e5)), `${share(e5, total)} of requests`, to({ answer: 'server' })), figure('Client errors', fmtCount(e4), `${share(e4, total)} of requests`, to({ answer: 'client' })),
         figure('Response time, 95%', isNum(t.origin_latency_ms.p95) ? fmtMs(t.origin_latency_ms.p95) : '—', isNum(t.origin_latency_ms.p50) ? `half within ${fmtMs(t.origin_latency_ms.p50)}` : 'none timed'), figure('Sent', fmtBytes(t.response_bytes.origin_observed), isNum(t.response_bytes.origin_observed) ? `over ${plural(t.response_bytes.origin_samples, 'request')}` : 'not measured')),
       V.jumps([['requests', 'Requests'], ['failing', 'Failing endpoints'], ['routes', 'Busiest paths'], ['breakdown', 'Breakdown'], ['edge', 'At the edge']]),
       section('Requests', { key: 'requests', sub: `per ${range.bucket}, at the origin` }, trend('tr-requests', env, t.buckets, range, legacy ? [['requests', 'Requests', C.requests], ['responses_5xx', 'Server errors', C.errors]] : [['requests', 'Requests', C.requests], ['automated_requests', 'Automated', C.automated], ['page_views', 'Page views', C.pages], ['responses_5xx', 'Server errors', C.errors]])),
-      section('Failing endpoints', { key: 'failing', sub: 'most server errors first' }, failing('tr-failing', t.top_failing_routes, 12)), section('Busiest paths', { key: 'routes' }, busiest('tr-routes', t.top_routes, 12)),
-      section('Breakdown', { key: 'breakdown' }, h('div', { class: 'cols three inner' }, part('Answers', answers('tr-status', t.status_classes)), part('Clients', clientsOf('tr-clients', t.traffic_classes)), part('Response time at the origin', latency(t.origin_latency_ms)), part('Methods', ranking('tr-methods', t.methods.map((x) => ({ name: x.name, value: x.count })))),
+      section('Failing endpoints', { key: 'failing', sub: 'most server errors first' }, failing('tr-failing', t.top_failing_routes, 12, cq)), section('Busiest paths', { key: 'routes' }, busiest('tr-routes', t.top_routes, 12, cq)),
+      section('Breakdown', { key: 'breakdown' }, h('div', { class: 'cols three inner' }, part('Answers', answers('tr-status', t.status_classes)), part('Clients', clientsOf('tr-clients', t.traffic_classes, cq)), part('Response time at the origin', latency(t.origin_latency_ms)), part('Methods', ranking('tr-methods', t.methods.map((x) => ({ name: x.name, value: x.count })))),
         part('How clients were told apart', facts(Object.entries(t.classification_basis).filter(([, n]) => n).map(([k, n]) => [cap(BASIS[k] || k), fmtCount(n)]))), part('Left out of these figures', exclusions(t.exclusions)))),
       edgeSection('edge', env, t.edge, range, chosen ? 'the chosen clients' : '')] };
   });
@@ -324,7 +340,7 @@
     let env, moved = false;
     try { env = await get(`sessions/${encodeURIComponent(args.id)}`); } catch (err) {
       const x = await relocate(params, get, err);
-      if (!x) return { crumbs, title: 'This session is gone', body: [empty('Tide no longer has it: a late event merged it into another, or it was deleted. ', a(href('analytics/journeys', { visitor: params.get('visitor'), traffic: 'all', range: '90d' }), 'This visitor\'s sessions'))] };
+      if (!x) return { crumbs, title: 'This session is gone', body: [empty('Tide no longer has it: a late event merged it into another, or it was deleted. ', a(href('analytics/journeys', { visitor: params.get('visitor'), traffic: 'all', range: '90d', project: '' }), 'This visitor\'s sessions'))] };
       moved = true;
       history.replaceState(history.state, '', href(`analytics/journeys/${encodeURIComponent(x.id)}`, { visitor: x.visitor_id, at: x.started_at }));
       env = await get(`sessions/${encodeURIComponent(x.id)}`);
@@ -332,7 +348,7 @@
     const d = env.data, x = d.session, span = { range: '', from: iso(Date.parse(x.started_at) - 60e3), to: iso(Date.parse(x.ended_at) + 60e3) };
     const steps = d.transitions.length ? [{ page: d.transitions[0].from }, ...d.transitions.map((t) => ({ page: t.to, how: t.evidence }))] : x.entry ? [{ page: x.entry }] : [];
     return { env, crumbs, title: `Session, ${fmtTime(x.started_at)}`, body: [moved ? notice('info', 'This session\'s address changed.', 'A late event gave it a new ID; this is the one that covers the same time.') : null,
-      figures(figure('Lasted', fmtSpan(x.observed_duration_s), 'first to last request'), figure('Page views', fmtCount(x.page_views)), figure('Requests and events', fmtCount(x.events), null, href('analytics/events', { session: x.id, ...span }))),
+      figures(figure('Lasted', fmtSpan(x.observed_duration_s), 'first to last request'), figure('Page views', fmtCount(x.page_views)), figure('Requests and events', fmtCount(x.events), null, href('analytics/events', { session: x.id, project: '', ...span }))),
       section('Who', { key: 'who' }, facts(['Visitor', [visitorLink(x.visitor_id, x.visitor_label), x.returning ? tag('returning') : null]], ['Client', [x.traffic_class === 'automated' ? ['Automated, ', agentLink(x.agent)] : CLASS[x.traffic_class] || cap(x.traffic_class), automationTag(x.automation)]], ['Came from', x.referrer ? [h('span', { class: 'mono wrap-any' }, x.referrer), x.referrer_ai_service ? tag(aiName(x.referrer_ai_service), 'An AI product') : null] : 'Direct or unknown'],
         ['Projects', list(x.projects.map((p) => projectLink(p)))], ['Started', fmtFull(x.started_at)], ['Ended', fmtFull(x.ended_at)])),
       section('Path', { key: 'path', sub: `${plural(steps.length, 'page')} in order` }, steps.length ? h('ol', { class: 'path' }, steps.map((s) => h('li', { class: s.how === 'observed_referrer' ? 'seen' : s.how ? 'guessed' : '', tip: s.how ? (s.how === 'observed_referrer' ? 'Observed: it named the page before as its referrer' : 'Inferred: it came next in time, without a referrer') : '' }, h('span', { class: 'mono wrap-any' }, pageText(s.page)), s.page.project ? h('small', null, projectName(s.page.project)) : null))) : empty('It opened no page.'),
@@ -346,7 +362,7 @@
   // whatOf says what an event was.
   function whatOf(e) {
     const where = `${e.host || ''}${e.path || ''}`;
-    if (e.kind === 'http') return [dim(`${e.method || ''} `), h('span', { class: 'mono wrap-any' }, where), e.page_view ? tag(e.client.traffic_class === 'browser' ? 'page view' : 'page', 'An HTML page') : null, clientTag(e.client.traffic_class, e.client.agent || e.client.agent_token), automationTag(e.client.automation)];
+    if (e.kind === 'http') return [dim(`${e.method || ''} `), h('span', { class: 'mono wrap-any' }, where), e.excluded ? tag('left out', `Left out of the audience figures: ${EXCLUDED[e.excluded] || cap(e.excluded)}`) : null, e.page_view ? tag(e.client.traffic_class === 'browser' ? 'page view' : 'page', 'An HTML page') : null, clientTag(e.client.traffic_class, e.client.agent || e.client.agent_token), automationTag(e.client.automation)];
     if (e.kind === 'auth') return [`Sign-in ${e.auth_allowed == null ? 'attempt' : e.auth_allowed ? 'allowed' : 'denied'}`, where ? dim(` at ${where}`) : null];
     if (e.kind === 'security') return [cap(e.security_action || 'security action'), where ? dim(` at ${where}`) : null, e.sampled ? tag(e.sample_interval ? `1 in ${e.sample_interval}` : 'sampled', 'Sampled: this event stands for several') : null];
     return h('span', { class: 'mono' }, [e.event, e.action].filter(Boolean).join(', ') || 'custom event');
@@ -379,25 +395,32 @@
 
   const EVENT_TEXT = [['host', 'Site'], ['path', 'Path contains'], ['service', 'Service'], ['event', 'Event name'], ['action', 'Action']];
   page('analytics/events', { title: 'Events', sub: 'Every request, sign-in, security action and custom event Tide kept', filter: true }, async ({ params, get, project }) => {
-    const f = Object.fromEntries(['kind', 'order', 'visitor', 'session', 'host', 'path', 'service', 'event', 'action', 'answer'].map((k) => [k, params.get(k) || ''])), cq = clientQuery(params);
-    const q = { project, kind: f.kind || (f.path || f.answer ? 'http' : ''), order: f.order, visitor: f.visitor, session: f.session, host: f.host, service: f.service, event: f.event, action: f.action, ...cq, limit: 100 };
-    // Tide has no filter for a path or an answer: Vista reads up to five pages and keeps what matches, saying how far it looked.
-    const local = f.path || f.answer, fits = (e) => (!f.path || (e.path || '').includes(f.path)) && (!f.answer || (f.answer === 'failed' ? e.status >= 400 : e.status >= 500));
-    let looked = 0;
+    const f = Object.fromEntries(['kind', 'order', 'visitor', 'session', 'host', 'path', 'service', 'event', 'action', 'answer', 'exact'].map((k) => [k, params.get(k) || ''])), cq = clientQuery(params);
+    const local = f.path || f.answer, kind = f.kind || (local ? 'http' : '');
+    const q = { project, kind, order: f.order, visitor: f.visitor, session: f.session, host: f.host, service: f.service, event: f.event, action: f.action, ...cq, limit: local ? 500 : 100 };
+    // Tide has no filter for a path or an answer: Vista reads its longest page and keeps what matches, saying how far it looked.
+    const ANSWERS = { failed: [400, 600], client: [400, 500], server: [500, 600] }, [low, high] = ANSWERS[f.answer] || [0, 1e3];
+    const fits = (e) => (!f.path || (f.exact ? e.path === f.path : (e.path || '').includes(f.path))) && (!f.answer || (e.status >= low && e.status < high));
+    let looked = 0, reached = null, rest = false;
     const read = async (cursor) => {
-      const items = [];
-      let page, env;
-      for (let i = 0; i < (local ? 5 : 1) && (i === 0 || (page.next_cursor && items.length < 100)); i++) { env = await get('events', { ...q, cursor: i ? page.next_cursor : cursor }); page = env.data; looked += page.items.length; items.push(...page.items.filter(fits)); }
-      return { env, items, next_cursor: page.next_cursor };
+      const env = await get('events', { ...q, cursor }), page = env.data;
+      looked += page.items.length; rest = !!page.next_cursor;
+      if (page.items.length) reached = page.items[page.items.length - 1].time;
+      return { env, items: page.items.filter(fits), next_cursor: page.next_cursor };
     };
     const first = await read(''), said = h('span');
-    const draw = (rows) => { said.textContent = `${local ? `${plural(rows.length, 'match', 'matches')} in the ${fmtCount(looked)} read` : plural(rows.length, 'event')}, ${f.order === 'asc' ? 'oldest' : 'newest'} first`; return rows.length ? h('div', { class: 'logs' }, rows.map((e) => eventLine([e]))) : empty('None among those read so far.'); };
-    const form = h('form', { class: 'filters', oninput: (e) => { if (e.target.matches('input')) form.classList.add('dirty'); }, onsubmit: (e) => { e.preventDefault(); form.classList.remove('dirty'); go(Object.fromEntries(EVENT_TEXT.map(([k]) => [k, e.target.elements[k].value.trim()]))); } },
-      select('Kind', [['', 'Every kind'], ['http', 'Requests'], ['auth', 'Sign-ins'], ['security', 'Security actions'], ['custom', 'Custom events']], f.kind, (v) => go({ kind: v }), { show: true }), select('Answer', [['', 'Any answer'], ['failed', 'Errors, 4xx and 5xx'], ['server', 'Server errors, 5xx']], f.answer, (v) => go({ answer: v }), { show: true }),
+    const end = f.order === 'asc' ? 'oldest' : 'newest', beyond = f.order === 'asc' ? 'later' : 'earlier';
+    const draw = (rows) => {
+      put(said, !local ? `${plural(rows.length, 'event')}${rest ? ' so far' : ''}, ${end} first` : !rest ? `${plural(rows.length, 'match', 'matches')} among all ${fmtCount(looked)} in the range, ${end} first` : [`${plural(rows.length, 'match', 'matches')} among the ${end} ${fmtCount(looked)}, ${f.order === 'asc' ? 'up' : 'back'} to `, at(reached), `; ${beyond} ones aren't searched yet`]);
+      return rows.length ? h('div', { class: 'logs' }, rows.map((e) => eventLine([e]))) : empty(rest ? `None among the ${end} ${fmtCount(looked)}. There may be ${beyond} ones.` : 'No event matches.');
+    };
+    const form = h('form', { class: 'filters', oninput: (e) => { if (e.target.matches('input')) form.classList.add('dirty'); }, onsubmit: (e) => { e.preventDefault(); form.classList.remove('dirty'); const said = Object.fromEntries(EVENT_TEXT.map(([k]) => [k, e.target.elements[k].value.trim()])); go({ ...said, exact: said.path === f.path ? f.exact : '' }); } },
+      select('Kind', [['', 'Every kind'], ['http', 'Requests'], ['auth', 'Sign-ins'], ['security', 'Security actions'], ['custom', 'Custom events']], kind, (v) => go({ kind: v }), { show: true }), select('Answer', [['', 'Any answer'], ['failed', 'Errors, 4xx and 5xx'], ['client', 'Client errors, 4xx'], ['server', 'Server errors, 5xx']], f.answer, (v) => go({ answer: v }), { show: true }),
       EVENT_TEXT.map(([k, label]) => h('label', { class: 'field' }, h('span', null, label), h('input', { type: 'text', class: 'short', name: k, value: f[k], maxlength: 128, pattern: k === 'path' ? null : '[A-Za-z0-9_.:\\-]+', 'data-fk': `ev-${k}` }))), select('Order', [['', 'Newest first'], ['asc', 'Oldest first']], f.order === 'asc' ? 'asc' : '', (v) => go({ order: v }), { show: true }), h('button', { type: 'submit', class: 'btn' }, 'Filter'));
     const chip = (k, text) => (f[k] ? h('a', { class: 'chip', href: V.changed({ [k]: '' }), 'aria-label': `Remove ${text}` }, text, V.icon('close', 11)) : null);
-    return { env: first.env, body: [h('div', { class: 'workspace', 'data-key': 'filters' }, form, clientFilters(params, ['traffic', 'agent', 'verification']), f.visitor || f.session ? h('div', { class: 'chips' }, chip('visitor', 'one visitor'), chip('session', 'one session')) : null),
-      section('Events', { key: 'events', sub: said }, first.items.length || first.next_cursor ? pager(first, read, draw, 'events') : empty('No event matches.'))] };
+    return { env: first.env, body: [h('div', { class: 'workspace', 'data-key': 'filters' }, form, clientFilters(params, ['traffic', 'agent', 'verification']), f.visitor || f.session || (f.exact && f.path) ? h('div', { class: 'chips' }, chip('visitor', 'one visitor'), chip('session', 'one session'), f.path ? chip('exact', 'exactly this path') : null) : null),
+      section('Events', { key: 'events', sub: said }, first.items.length || first.next_cursor ? pager(first, read, draw, 'events') : empty('No event matches.'),
+      local ? hint('Tide can\'t search by path or answer, so Vista reads its events and keeps those that match.') : null, hint('Requests left out of the audience figures, such as monitor checks, are listed too and marked.'))] };
   });
 
   // ---------- Acquisition ----------
@@ -422,19 +445,19 @@
         { key: 'ver', label: 'Verified', num: true, sort: (x) => (x.agent.verifiable ? x.verification.verified : null), cell: (x) => (x.agent.verifiable ? fmtCount(x.verification.verified) : dim('can\'t be', 'Its operator publishes no address list')) }, { key: 'fail', label: 'Failed', num: true, sort: (x) => x.verification.failed, cell: (x) => h('span', { class: x.verification.failed ? 'warn-text' : '' }, fmtCount(x.verification.failed)) },
         { key: 'err', label: '4xx / 5xx', num: true, hide: 's', sort: (x) => x.responses_5xx, cell: (x) => `${fmtCount(x.responses_4xx)} / ${fmtCount(x.responses_5xx)}` }, { key: 'edge', label: 'At the edge', num: true, hide: 'm', tip: 'Estimated by Cloudflare; never added to the origin', sort: (x) => x.edge_estimated_requests ?? null, cell: (x) => (isNum(x.edge_estimated_requests) ? `≈ ${fmtCount(x.edge_estimated_requests)}` : unknown('No estimate')) }, { key: 'last', label: 'Last seen', num: true, sort: (x) => (date(x.last_seen) ? Date.parse(x.last_seen) : null), cell: (x) => ago(x.last_seen) }], d.agents, { limit: 20, none: 'No named agent in this range.' })),
       cols('three', section('Verification', { key: 'verification' }, verification('ag-ver', v), hint('Anyone can copy a name. Verified means the address is on the operator\'s published list.')), section('Categories', { key: 'categories' }, ranking('ag-cat', d.categories.map((c) => ({ name: cap(c.category), value: c.requests, href: V.changed({ category: c.category }), tip: ((catalog && catalog.categories.find((x) => x.id === c.category)) || {}).description })))), section('Operators', { key: 'operators' }, ranking('ag-op', d.operators.map((x) => ({ name: x.name, value: x.count }))))),
-      cols('two', section('Paths they asked for', { key: 'paths' }, busiest('ag-paths', d.top_paths, 8)), section('Unidentified bots', { key: 'unidentified', sub: 'by the name they declare' }, ranking('ag-un', d.unidentified.map((x) => ({ name: x.name, value: x.count })), { limit: 8 }), part('Projects asked', ranking('ag-pr', d.projects.map((x) => ({ name: projectName(x.name), value: x.count, href: projectHref(x.name, { section: 'traffic' }) })), { limit: 6 })))),
+      cols('two', section('Paths they asked for', { key: 'paths' }, busiest('ag-paths', d.top_paths, 8, { traffic: 'automated', verification: params.get('verification') })), section('Unidentified bots', { key: 'unidentified', sub: 'by the name they declare' }, ranking('ag-un', d.unidentified.map((x) => ({ name: x.name, value: x.count })), { limit: 8 }), part('Projects asked', ranking('ag-pr', d.projects.map((x) => ({ name: projectName(x.name), value: x.count, href: projectHref(x.name, { section: 'traffic' }) })), { limit: 6 })))),
       edgeSection('edge', env, d.edge, range, 'automated clients'), catalog ? section('What Tide recognizes', { key: 'catalog', sub: plural(catalog.agents.length, 'agent') }, more('catalog', 'The catalog', () => [catalog.categories.map((c) => { const l = catalog.agents.filter((x) => x.category === c.id); return l.length ? h('p', null, h('b', null, `${cap(c.id)}: `), list(l.map((x) => agentLink(x.id, x.name)))) : null; }), h('p', null, h('b', null, 'AI products recognized as referrers: '), catalog.ai_services.map((x) => x.name).join(', ')), catalog.notes.map((n) => h('p', null, n))])) : null] };
   });
-  page('analytics/agents/:id', { title: 'Agent' }, async ({ args, params, range, get, project }) => {
+  page('analytics/agents/:id', { title: 'Agent', filter: true }, async ({ args, params, range, get, project }) => {
     const crumbs = [['Analytics', href('analytics')], ['Automated', href('analytics/agents')]];
     let env;
     try { env = await get(`agents/${encodeURIComponent(args.id)}`, { project, verification: params.get('verification'), bucket: range.bucket }); } catch (err) { if (err.status !== 404) throw err; return { crumbs, title: 'No such agent', body: [empty(err.message)] }; }
     const d = env.data, st = d.stats, x = st.agent, seen = date(st.last_seen);
     return { env, crumbs, title: x.name, sub: [x.operator || 'No operator: a tool or library', cap(x.category), x.purpose].filter(Boolean).join('. '), body: [
-      figures(figure('Requests', fmtCount(st.requests), plural(st.html_pages, 'page'), href('analytics/events', { kind: 'http', agent: x.id })), x.verifiable ? figure('Verified', fmtCount(st.verification.verified), 'from its operator\'s addresses') : figure('Verified', 'Can\'t be', 'its operator publishes no list'), figure('Failed verification', h('span', { class: st.verification.failed ? 'warn-text' : '' }, fmtCount(st.verification.failed)), 'claimed its name from elsewhere', st.verification.failed ? href('analytics/events', { kind: 'http', agent: x.id, verification: 'failed' }) : null),
+      figures(figure('Requests', fmtCount(st.requests), plural(st.html_pages, 'page'), href('analytics/events', { kind: 'http', agent: x.id, verification: params.get('verification') })), x.verifiable ? figure('Verified', fmtCount(st.verification.verified), 'from its operator\'s addresses') : figure('Verified', 'Can\'t be', 'its operator publishes no list'), figure('Failed verification', h('span', { class: st.verification.failed ? 'warn-text' : '' }, fmtCount(st.verification.failed)), 'claimed its name from elsewhere', st.verification.failed ? href('analytics/events', { kind: 'http', agent: x.id, verification: 'failed' }) : null),
         figure('At the edge', isNum(st.edge_estimated_requests) ? `≈ ${fmtCount(st.edge_estimated_requests)}` : '—', 'estimated, never added'), figure('Last seen', seen ? agoText(st.last_seen) : 'Never', seen ? ['first ', at(st.first_seen)] : 'in what Tide keeps')),
       section('Requests', { key: 'trend', sub: `per ${range.bucket}`, end: a(href('analytics/journeys', { agent: x.id, traffic: 'automated' }), 'Its sessions') }, trend('agent-trend', env, d.trend, range, [['requests', 'Requests', C.requests], ['failed_verification', 'Failed verification', C.errors]], { height: 160 })),
-      cols('two', section('Paths it asked for', { key: 'paths' }, busiest('agent-paths', d.top_paths, 10)), section('Answers', { key: 'answers' }, answers('agent-st', d.status_classes), part('Projects', ranking('agent-pr', d.projects.map((p) => ({ name: projectName(p.name), value: p.count, href: projectHref(p.name, { section: 'traffic' }) })))))),
+      cols('two', section('Paths it asked for', { key: 'paths' }, busiest('agent-paths', d.top_paths, 10, { agent: x.id, verification: params.get('verification') })), section('Answers', { key: 'answers' }, answers('agent-st', d.status_classes), part('Projects', ranking('agent-pr', d.projects.map((p) => ({ name: projectName(p.name), value: p.count, href: projectHref(p.name, { section: 'traffic' }) })))))),
       section('Recent requests', { key: 'recent' }, d.recent.length ? h('div', { class: 'logs' }, d.recent.map((e) => eventLine([e]))) : empty('None in this range.')), edgeSection('edge', env, d.edge, range, 'this agent')] };
   });
 
@@ -454,9 +477,9 @@
   // ---------- Comparing projects ----------
   page('analytics/projects', { title: 'Compare projects', sub: 'Usage and traffic side by side' }, async ({ range, get }) => {
     const [env, hosts] = await Promise.all([get('projects'), soft(get('hosts', { bucket: range.bucket }))]);
-    const per = new Map(hosts.value ? hosts.value.data.projects.map((p) => [p.id, p]) : []), marked = new Set(hosts.value ? hosts.value.data.hosts.filter((x) => x.analytics === 'operational-only').map((x) => x.host) : []), total = env.data.reduce((n, x) => n + x.stats.requests, 0);
+    const per = new Map(hosts.value ? hosts.value.data.projects.map((p) => [p.id, p]) : []), listed = hosts.value ? hosts.value.data.hosts : [], total = env.data.reduce((n, x) => n + x.stats.requests, 0);
     // why is the reason a project's figures aren't known; browsers only when its lines don't say who asked.
-    const why = (x, browsers) => { const p = x.project, i = p.instrumentation ? p.instrumentation.state : ''; return i === 'none' || (per.has(p.id) && per.get(p.id).origin === null) ? NOT_LOGGED : p.hosts.length && p.hosts.every((y) => marked.has(y)) ? OPERATIONAL : browsers && i === 'legacy' ? LEGACY : ''; };
+    const why = (x, browsers) => { const p = x.project, i = p.instrumentation ? p.instrumentation.state : ''; return i === 'none' || (per.has(p.id) && per.get(p.id).origin === null) ? NOT_LOGGED : onlyOperational(p, listed) ? OPERATIONAL : browsers && i === 'legacy' ? LEGACY : ''; };
     const label = (x) => ({ [NOT_LOGGED]: 'not logged at the origin', [OPERATIONAL]: 'operational only' }[why(x)] || (why(x, true) ? 'no client information' : ''));
     const col = (key, text, k, { browsers = true, tone, tip, hide } = {}) => ({ key, label: text, num: true, tip, hide, sort: (x) => (why(x, browsers) ? null : x.stats[k]), cell: (x) => (why(x, browsers) ? unknown(why(x, browsers)) : h('span', { class: tone && x.stats[k] ? tone : '' }, fmtCount(x.stats[k]))) });
     return { env, body: [section('Projects', { key: 'projects', sub: fmtCount(env.data.length) }, table('compare', [{ key: 'name', label: 'Project', sort: (x) => x.project.name, cell: (x) => [projectLink(x.project.id, { section: 'traffic' }), label(x) ? h('div', { class: 'under', tip: why(x, true) }, label(x)) : null] },
@@ -470,7 +493,7 @@
     const crumbs = [['Analytics', href('analytics')], ['Audience', href('analytics/audience')]];
     let env;
     try { env = await get(`visitors/${encodeURIComponent(args.id)}`); } catch (err) { if (err.status !== 404) throw err; return { crumbs, title: 'No such visitor', body: [empty(err.message)] }; }
-    const v = env.data, c = v.client, no = dim('not observed'), theirs = { visitor: v.id, range: '90d' };
+    const v = env.data, c = v.client, no = dim('not observed'), theirs = { visitor: v.id, range: '90d', project: '' };
     return { env, crumbs, title: v.label, sub: `Known in window ${v.window}, until ${fmtDay(v.window_end)}. One client address in one 90-day window, not a verified person.`, body: [
       figures(figure('Sessions', fmtCount(v.sessions), null, href('analytics/journeys', { ...theirs, traffic: 'all' })), figure('Page views', fmtCount(v.page_views)), figure('Requests and events', fmtCount(v.events), a(href('analytics/events', { ...theirs, kind: 'http', answer: 'failed' }), 'only the failed ones'), href('analytics/events', theirs)), figure('Last seen', agoText(v.last_seen), ['first ', at(v.first_seen)])),
       cols('two', section('Addresses', { key: 'addresses' }, table('addresses', [{ key: 'ip', label: 'Address', cell: (x) => h('span', { class: 'mono' }, x.ip) }, { key: 'first', label: 'First seen', num: true, cell: (x) => at(x.first_seen) }, { key: 'last', label: 'Last seen', num: true, cell: (x) => at(x.last_seen) }], v.addresses, { none: 'Tide holds no address for it.' }), hint('Shown only here. Tide records every read of this page, and Vista keeps no copy.')),
@@ -482,9 +505,11 @@
   // projectParts is a project's traffic and audience, each only when Tide can say something about it.
   async function projectParts(ctx, id, { name, traffic, services, shared, window }) {
     await loadNames();
-    const get = reader(ctx.signal, window), sitesOf = services.filter((x) => x.hosts.length), closed = sitesOf.length > 0 && sitesOf.every((x) => x.analytics === 'operational-only');
+    const get = reader(ctx.signal, window), sitesOf = services.filter((x) => x.hosts.length);
     const env = await get(`projects/${encodeURIComponent(id)}`, { bucket: window.bucket });
     const { project: p, stats: st, traffic: t, custom_events: custom } = env.data, kind = p.instrumentation ? p.instrumentation.state : '', logged = kind !== 'none' && !(traffic && traffic.length && traffic.every((x) => !x.origin));
+    // One of several projects Tide counts together goes by its own labels.
+    const closed = shared.length ? sitesOf.length > 0 && sitesOf.every((x) => x.analytics === 'operational-only') : onlyOperational(p, traffic || []);
     const legacy = kind === 'legacy', counted = logged && !closed && !legacy, when = window.label.toLowerCase(), keep = { project: id };
     const sessions = counted ? await soft(get('sessions', { project: id, traffic: 'browser', limit: 5 })) : null;
     const together = shared.length ? notice('info', `Counted together with ${shared.join(' and ')}.`, `Tide keeps them as one project, ${p.name}, so the figures below cover all of them`, traffic && traffic.length ? ' except in the table per site.' : '.') : null;
@@ -495,7 +520,7 @@
         figure('Automated', legacy ? unknown(LEGACY, 'Unknown') : share(st.automated_requests, st.requests), legacy ? '' : plural(st.automated_requests, 'request'), legacy ? null : href('analytics/agents', keep))) : null,
       logged && !closed ? trend(`pt-${name}`, env, t.buckets, window, legacy ? [['requests', 'Requests', C.requests], ['responses_5xx', 'Server errors', C.errors]] : [['requests', 'Requests', C.requests], ['automated_requests', 'Automated', C.automated], ['page_views', 'Page views', C.pages], ['responses_5xx', 'Server errors', C.errors]], { height: 170, stay: true }) : null,
       traffic && traffic.length && tt ? part('Every request, per site', sites(`ps-${name}`, { ...tt, hosts: tt.hosts.filter((x) => traffic.some((y) => y.host === x.host)) }, { inProject: true }), hint('Monitors and excluded requests included. The edge is Cloudflare\'s estimate and the origin what the services logged; they\'re never added.')) : t.edge && !logged ? edgeSection('edge', env, t.edge, window, '', true) : null,
-      logged && !closed ? [part('Failing endpoints', failing(`pf-${name}`, t.top_failing_routes, 6)), h('div', { class: 'cols two inner' }, part('Busiest paths', busiest(`pr-${name}`, t.top_routes, 6)), part('Answers', answers(`pa-${name}`, t.status_classes)))] : null, custom && custom.length ? part('Events it logs itself', ranking(`pc-${name}`, custom.map((x) => ({ name: x.name, value: x.count, href: href('analytics/events', { ...keep, kind: 'custom', event: x.name }) })))) : null);
+      logged && !closed ? [part('Failing endpoints', failing(`pf-${name}`, t.top_failing_routes, 6, keep)), h('div', { class: 'cols two inner' }, part('Busiest paths', busiest(`pr-${name}`, t.top_routes, 6, keep)), part('Answers', answers(`pa-${name}`, t.status_classes)))] : null, custom && custom.length ? part('Events it logs itself', ranking(`pc-${name}`, custom.map((x) => ({ name: x.name, value: x.count, href: href('analytics/events', { ...keep, kind: 'custom', event: x.name }) })))) : null);
     const audience = counted ? section('Audience', { key: 'audience', sub: `${when}, ${ofBrowsers}`, end: a(href('analytics/audience', keep), 'Explore its audience') }, figures(figure('Visitors', fmtCount(st.visitors), null, href('analytics/audience', keep)), figure('Sessions', fmtCount(st.sessions_started), null, href('analytics/journeys', keep)), figure('Page views', fmtCount(st.page_views))),
       st.visitors ? h('div', { class: 'cols three inner' }, part('Browsers', ranking(`pb-${name}`, named(t.audience.browsers), { limit: 5 })), part('Systems', ranking(`po-${name}`, named(t.audience.operating_systems), { limit: 5 })), part('Countries', ranking(`pco-${name}`, t.audience.countries.map((x) => ({ name: country(x.name), value: x.count })), { limit: 5 }), hint(COUNTRY))) : null,
       part('Latest sessions', sessions.err ? failed(sessions.err) : sessionsTable(`pse-${name}`, sessions.value.data.items, { short: 'project', none: 'None in this range.' }))) : null;

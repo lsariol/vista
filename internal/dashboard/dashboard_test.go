@@ -282,9 +282,6 @@ func TestFailedDeployNeedsAttention(t *testing.T) {
 	if len(o.Attention) != 0 || len(o.Recovered) != 1 || o.Recovered[0].Title != "1 failed deploy of lys, then deployed v1.1.1" {
 		t.Errorf("fixed: attention %+v, recovered %+v", o.Attention, o.Recovered)
 	}
-	if o.Projects[0].LastDeploy == nil || *o.Projects[0].LastDeploy.To != "v1.1.1" {
-		t.Errorf("last deploy = %+v", o.Projects[0].LastDeploy)
-	}
 }
 
 // TestIncidentsOngoingAndTogether marks what's still going on and groups incidents of different projects that began together.
@@ -293,7 +290,7 @@ func TestIncidentsOngoingAndTogether(t *testing.T) {
 		return source.StateSpan{State: state, Start: now.Add(-from), End: now.Add(-to)}
 	}
 	spans := &source.SonarStates{Projects: []source.ProjectStates{
-		{Project: "dibs", Spans: []source.StateSpan{span("down", 5*time.Hour, 4*time.Hour), span("down", 20*time.Minute, time.Minute)}},
+		{Project: "dibs", Spans: []source.StateSpan{span("down", 5*time.Hour, 4*time.Hour), span("operational", 4*time.Hour, 20*time.Minute), span("down", 20*time.Minute, time.Minute)}},
 		{Project: "lys", Spans: []source.StateSpan{span("down", 5*time.Hour+time.Minute, 4*time.Hour)}},
 		{Project: "plop", Spans: []source.StateSpan{span("degraded", time.Hour, 2*time.Minute)}},
 	}}
@@ -302,12 +299,59 @@ func TestIncidentsOngoingAndTogether(t *testing.T) {
 	if len(inc) != 4 || !inc[0].Ongoing || inc[1].Ongoing || inc[2].Ongoing || inc[3].Ongoing {
 		t.Fatalf("incidents = %+v", inc)
 	}
-	if inc[2].Group != inc[3].Group || inc[0].Group == inc[1].Group || inc[1].Group == inc[2].Group {
+	if inc[0].Over || !inc[1].Over || !inc[2].Over || !inc[3].Over {
+		t.Errorf("over = %v %v %v %v", inc[0].Over, inc[1].Over, inc[2].Over, inc[3].Over)
+	}
+	if inc[0].Group == 0 || inc[2].Group != inc[3].Group || inc[0].Group == inc[1].Group || inc[1].Group == inc[2].Group {
 		t.Errorf("groups = %d %d %d %d", inc[0].Group, inc[1].Group, inc[2].Group, inc[3].Group)
 	}
 	o := BuildOverview(Inputs{Now: now, StatusState: ok("sonar"), Status: st, DayStates: spans})
 	if len(o.Recovered) != 3 || o.Recovered[0].Title != "plop was degraded for 58 minutes" {
 		t.Errorf("recovered = %+v", o.Recovered)
+	}
+}
+
+// TestOnlyOperationalIsRecovered lists trouble as recovered only once Sonar reported the project operational again.
+func TestOnlyOperationalIsRecovered(t *testing.T) {
+	span := func(state string, from, to time.Duration) source.StateSpan {
+		return source.StateSpan{State: state, Start: now.Add(-from), End: now.Add(-to)}
+	}
+	worse := []source.StateSpan{span("degraded", 40*time.Minute, 20*time.Minute), span("down", 20*time.Minute, time.Minute)}
+	for name, c := range map[string]struct {
+		spans       []source.StateSpan
+		now         string
+		stale       bool
+		ongoing     string // the states still going on, newest first
+		over, total int
+	}{
+		"degraded, then down":            {spans: worse, now: "down", ongoing: "down", total: 2},
+		"an outage of Sonar follows":     {spans: append(worse[:2:2], span("unknown", time.Minute, 0)), now: "unknown", total: 2},
+		"Sonar's status is old":          {spans: worse, now: "operational", stale: true, total: 2},
+		"operational now":                {spans: worse, now: "operational", over: 2, total: 2},
+		"a deploy isn't a recovery":      {spans: append(worse[:2:2], span("updating", time.Minute, 0)), now: "updating", total: 2},
+		"down again after a short break": {spans: []source.StateSpan{span("down", 20*time.Minute, 8*time.Minute), span("operational", 8*time.Minute, 5*time.Minute), span("down", 5*time.Minute, 0)}, now: "down", ongoing: "down", over: 1, total: 2},
+	} {
+		st, state := status(source.SonarProject{Project: "lys", State: c.now}), ok("sonar")
+		if c.stale {
+			state.State = source.Stale
+		}
+		spans := &source.SonarStates{Projects: []source.ProjectStates{{Project: "lys", Spans: c.spans}}}
+		inc := BuildIncidents(now, st, spans, []source.Status{state}).Incidents
+		over, ongoing := 0, []string{}
+		for _, i := range inc {
+			if i.Over {
+				over++
+			}
+			if i.Ongoing {
+				ongoing = append(ongoing, string(i.State))
+			}
+		}
+		if len(inc) != c.total || over != c.over || strings.Join(ongoing, " ") != c.ongoing {
+			t.Errorf("%s: %d incidents, %d over, ongoing %v", name, len(inc), over, ongoing)
+		}
+		if o := BuildOverview(Inputs{Now: now, StatusState: state, Status: st, DayStates: spans}); len(o.Recovered) != c.over {
+			t.Errorf("%s: recovered = %+v", name, o.Recovered)
+		}
 	}
 }
 

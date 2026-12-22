@@ -7,6 +7,7 @@ A new design and a new structure. Pages are organized by what you want to find o
 ### Breaking
 
 - `GET /api/v1/overview` no longer has `recent_errors`. Newest error lines come from `GET /api/v1/logs?level=error`.
+- Fields no page reads are gone: a project's `last_deploy`, `host.deploy_source` and a deploy's `trigger` from `GET /api/v1/overview`, and a day's `observed_minutes` from `GET /api/v1/incidents`.
 
 ### Added
 
@@ -16,14 +17,20 @@ A new design and a new structure. Pages are organized by what you want to find o
 - Incidents that began within two minutes of each other are shown together, and those still going on apart from those that ended.
 - Data quality combines Sources and Analytics' Collection: whether each source is reached, what it reports about its own health, its freshness, gaps and storage, and what every page is missing because of it.
 - Selecting a stretch of the error chart opens the logs of that time, and logs can be filtered by service and read oldest first.
-- Events can be narrowed to failed answers, server errors and part of a path. Tide has no such filters, so Vista looks through up to 500 events at a time and says how many it read.
+- Events can be narrowed to client errors, server errors or both, and to a path or part of one. Tide has no such filters, so Vista looks through 500 events at a time and says how far back it got and whether there are more.
+- Events marks the requests Tide leaves out of the audience figures, such as monitor checks, which its list includes.
 - Every filter and time range is in the address, and Back restores the scroll position.
-- `GET /api/v1/overview` lists each project's services with their addresses and analytics policy (`services`), the Tide project that counts it and the projects it shares that with (`tide`), and what recovered in the last 24 hours (`recovered`). Incidents carry `ongoing` and `group`.
+- `GET /api/v1/overview` lists each project's services with their addresses and analytics policy (`services`), the Tide project that counts it and the projects it shares that with (`tide`), and what recovered in the last 24 hours (`recovered`). Incidents carry `ongoing`, `over` and `group`.
 
 ### Fixed
 
 - Filtering the Projects table no longer opens or keeps a project's panel over the results.
 - A failed deploy needs attention only until a later one succeeds; after that it's listed as recovered. Failures in a row are one entry, not one each.
+- Trouble counts as recovered only once Sonar reported the project operational again. A project that went from degraded to down, or that Sonar lost sight of, isn't listed as recovered.
+- Incidents says which projects' current state is unknown instead of that none is down.
+- Activity shows its counts of deploys, health changes and log gaps as unknown, not zero, when the sources that know can't be read.
+- A request that's never answered no longer stops a page from refreshing: Vista gives up on it after 45 seconds and tries again.
+- Analytics › Overview shows the visitors, sessions and page views of a project without client information as unknown, not zero.
 - A site is attributed to a project by the labels of the project's own services. When Tide counts several projects as one and no label says which owns a site, all of them are named instead of the first.
 - Choosing a project whose sites are all operational-only, or that Tide can't measure at the origin, shows the reason on every Analytics view instead of zeros.
 - Traffic's totals are Tide's own counts for the range, so they agree with the other pages.
