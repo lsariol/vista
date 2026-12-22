@@ -270,17 +270,24 @@ window.Vista = (() => {
   // watchBuild is told the server's build with every answer.
   const watchBuild = (fn) => { onBuild = fn; };
   // api reads Vista's JSON API, throwing its error message on failure.
+  // Vista answers within 30 seconds: past PATIENCE an answer is lost, and waiting on would stop the page from refreshing.
+  const PATIENCE = 45e3;
   async function api(path, { signal } = {}) {
+    const late = AbortSignal.timeout(PATIENCE);
     let res;
     try {
-      res = await fetch(path, { headers: { Accept: 'application/json' }, credentials: 'same-origin', signal });
+      res = await fetch(path, { headers: { Accept: 'application/json' }, credentials: 'same-origin', signal: signal ? AbortSignal.any([signal, late]) : late });
     } catch (err) {
       if (err && err.name === 'AbortError') throw err;
+      if (err && err.name === 'TimeoutError') throw new Error('Vista took too long to answer.');
       throw new Error('Vista can\'t be reached. If your sign-in has expired, reload the page.');
     }
     onBuild(res.headers.get('X-Vista-Build'));
     let body = null;
-    try { body = await res.json(); } catch (err) { if (err && err.name === 'AbortError') throw err; }
+    try { body = await res.json(); } catch (err) {
+      if (err && err.name === 'AbortError') throw err;
+      if (err && err.name === 'TimeoutError') throw new Error('Vista took too long to answer.');
+    }
     if (!res.ok) throw Object.assign(new Error(body && body.error ? body.error : `Vista answered ${res.status}.`), { status: res.status, code: body && body.code });
     if (body === null) throw new Error('Vista sent an unreadable answer. If your sign-in has expired, reload the page.');
     return body;
@@ -456,7 +463,7 @@ window.Vista = (() => {
   // ---------- Charts ----------
   // SERIES is the chart palette, checked on this background for color-blind separation; charts draw only sets checked together.
   const SERIES = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
-  const ERR = '#dc3c3d', WARN = '#d28e05', GOOD = '#0aac23';
+  const ERR = '#dc3c3d', WARN = '#d28e05';
 
   // charts maps each chart on the page to its drawing; one observer redraws a chart when its width changes.
   const charts = new Map();
@@ -614,9 +621,9 @@ window.Vista = (() => {
           return h('div', { class: 'tip-row' }, h('i', { class: sr.dash ? 'dash' : '', style: { background: sr.color } }), h('span', null, sr.name), h('b', null, isNum(v) ? fmt(v) : 'no data'),
             sr.band && isNum(v) && isNum(q.min) ? h('small', null, `${fmt(q.min)} to ${fmt(q.max)}`) : null);
         });
-        const partial = bucket && p.t + bucket > Date.now() && p.t < Date.now();
+        const partial = bucket && p.t + bucket > Date.now() && p.t < Date.now(), late = isNum(opts.since) && p.t < opts.since;
         const near = marks.filter((m) => Math.abs(X(m.t) - x) < 6), under = shades.filter((sh) => p.t >= sh.from && p.t < sh.to);
-        showTip(e.clientX, e.clientY, h('div', { class: 'tip-head' }, when(p.t), partial ? ', so far' : ''), rows, near.slice(0, 5).map((m) => h('div', { class: 'tip-note' }, m.label)), under.slice(0, 1).map((x) => h('div', { class: 'tip-note' }, x.label)),
+        showTip(e.clientX, e.clientY, h('div', { class: 'tip-head' }, when(p.t), late ? `, counted from ${fmtTime(opts.since)}` : '', partial ? ', so far' : ''), rows, near.slice(0, 5).map((m) => h('div', { class: 'tip-note' }, m.label)), under.slice(0, 1).map((x) => h('div', { class: 'tip-note' }, x.label)),
           pick ? h('div', { class: 'tip-note' }, pickText || (cols ? 'Click or drag to open this time' : 'Drag to choose a time')) : null);
       });
       hit.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); if (start == null) hideTip(); });
@@ -697,5 +704,5 @@ window.Vista = (() => {
   return { $, h, s, add, put, icon, mark, status, projectStatus, LABEL, TONE, isNum, date, plural, fmtCount, fmtPct, fmtMs, fmtUptime, fmtBytes, fmtRate, fmtBits, fmtSpan, fmtTime, fmtFull, fmtDay,
     agoText, ago, since, at, tickTimes, cap, share, dim, unknown, list, store, state, HOUR, DAY, RANGES, OPS, rangeLabel, inRange, iso, resolveRange, here, href, changed, go, note, a, projectHref, project,
     watchBuild, api, soft, cached, query, section, part, cols, figure, figures, facts, empty, hint, notice, failed, tag, more, choice, select, staleTag, staleOf, staleSources, ranking, meter, table,
-    startTips, hideTip, SERIES, ERR, WARN, GOOD, chart, settleCharts, hash, spark, dayStrip, routes, page };
+    startTips, hideTip, SERIES, ERR, WARN, chart, settleCharts, hash, spark, dayStrip, routes, page };
 })();

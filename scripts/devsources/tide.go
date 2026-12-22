@@ -81,6 +81,7 @@ type tEvent struct {
 	durMS                             int64
 	event, action                     string
 	attrs                             map[string]any
+	excluded                          string // why it's left out of the audience figures; empty when it isn't
 }
 
 // tSession is one made-up session.
@@ -1251,7 +1252,7 @@ func eventJSON(e tEvent) map[string]any {
 	return map[string]any{"id": e.id, "time": e.t, "kind": e.kind, "event": nullable(e.event), "action": nullable(e.action), "project": nullable(e.project),
 		"service": "site", "host": nullable(e.host), "method": method, "path": path, "route": route, "status": status,
 		"origin_duration_ms": dur, "content_type": ctype, "page_view": e.pageView, "page_view_basis": basis, "meaningful": !e.static && !e.background,
-		"background": e.background, "static": e.static, "excluded": nil, "referrer": nullable(e.referrer), "referrer_ai_service": nullable(aiServiceOf(e.referrer)),
+		"background": e.background, "static": e.static, "excluded": nullable(e.excluded), "referrer": nullable(e.referrer), "referrer_ai_service": nullable(aiServiceOf(e.referrer)),
 		"referrer_evidence": evidence, "sampled": false, "sample_interval": nil, "security_action": nil, "auth_allowed": nil, "client": client, "ip_trust": trust,
 		"visitor_id": vid, "visitor_label": vlabel, "session_id": nullable(e.session), "related_event_id": nil, "attributes": attrs, "sources": []string{"blackbox"},
 		"refs": []map[string]any{{"source": "blackbox", "blackbox_id": e.bbID, "blackbox_epoch": "00000000-0000-4000-8000-000000000001", "likely_retained": retained}}}
@@ -1289,17 +1290,35 @@ func tSessionDetail(r *http.Request, f tFilter) (any, error) {
 
 // tEventList answers /v1/events.
 func tEventList(r *http.Request, f tFilter) (any, error) {
-	var out []map[string]any
-	for i := range tData.events {
-		e := tData.events[len(tData.events)-1-i]
+	events := append(monitorChecks(f), tData.events...)
+	sort.SliceStable(events, func(i, j int) bool {
 		if f.order == "asc" {
-			e = tData.events[i]
+			return events[i].t.Before(events[j].t)
 		}
+		return events[i].t.After(events[j].t)
+	})
+	var out []map[string]any
+	for _, e := range events {
 		if f.in(e) {
 			out = append(out, eventJSON(e))
 		}
 	}
 	return page(out, f), nil
+}
+
+// monitorChecks are the outside checks of the last two days: Tide lists them with the reason it leaves them out of its figures.
+func monitorChecks(f tFilter) []tEvent {
+	var out []tEvent
+	now := time.Now().UTC()
+	for t := now.Add(-48 * time.Hour).Truncate(5 * time.Minute); t.Before(now); t = t.Add(5 * time.Minute) {
+		for i, h := range tEdgeHosts {
+			if h.origin && hostMatches(h, f) {
+				out = append(out, tEvent{id: hexID("monitor", h.host, t.Unix()), t: t.Add(time.Duration(i) * time.Second), kind: "http", project: h.project, host: h.host, method: "GET",
+					path: "/healthz", status: 200, ctype: "text/plain", visitor: -1, bbID: 1 + t.Unix()/300*20 + int64(i), durMS: 1, event: "http", action: "request", excluded: "monitor"})
+			}
+		}
+	}
+	return out
 }
 
 // browserSessions are the browser sessions that started in a filter's range and project.

@@ -193,7 +193,6 @@ type IncidentDay struct {
 	State           Health   `json:"state"`
 	DownMinutes     int      `json:"down_minutes"`
 	DegradedMinutes int      `json:"degraded_minutes"`
-	ObservedMinutes int      `json:"observed_minutes"`
 	CoveragePct     float64  `json:"coverage_pct"`
 	UptimePct       *float64 `json:"uptime_pct"`
 }
@@ -206,7 +205,8 @@ type Incident struct {
 	End     time.Time `json:"end"`
 	Detail  string    `json:"detail"`
 	Ongoing bool      `json:"ongoing"` // Sonar reports the project in this state now
-	Group   int       `json:"group"`   // incidents of different projects that began within two minutes of each other share a number
+	Over    bool      `json:"over"`    // Sonar reported it operational again; neither when it isn't known
+	Group   int       `json:"group"`   // from 1: incidents of different projects that began within two minutes of each other share it
 }
 
 // Availability is one project's uptime.
@@ -234,31 +234,39 @@ const ongoingWithin = 10 * time.Minute
 // groupWithin is how close together incidents must begin to be shown as one group.
 const groupWithin = 2 * time.Minute
 
-// incidentsFrom is every down or degraded span, newest first, marked ongoing when Sonar still reports that state.
+// incidentsFrom is every down or degraded span, newest first, marked ongoing or over as far as Sonar's answers show.
+// st is Sonar's current status, or nil when there is none.
 func incidentsFrom(spans *source.SonarStates, st *source.SonarStatus, now time.Time) []Incident {
 	out := []Incident{}
 	if spans == nil {
 		return out
 	}
 	state := map[string]Health{}
-	if st != nil {
+	if st != nil && st.Fresh {
 		for _, p := range st.Projects {
 			state[p.Project] = fromSonar(p.State)
 		}
 	}
 	for _, p := range spans.Projects {
-		for _, sp := range p.Spans {
+		// Spans are oldest first. A worse or unknown stretch, or a deploy, isn't a recovery.
+		over, latest := state[p.Project] == Healthy, true
+		for i := len(p.Spans) - 1; i >= 0; i-- {
+			sp := p.Spans[i]
+			if sp.State == "operational" {
+				over = true
+			}
 			if sp.State != "down" && sp.State != "degraded" {
 				continue
 			}
 			h := fromSonar(sp.State)
-			out = append(out, Incident{Project: p.Project, State: h, Start: sp.Start, End: sp.End, Detail: spanDetail(sp),
-				Ongoing: state[p.Project] == h && now.Sub(sp.End) < ongoingWithin})
+			out = append(out, Incident{Project: p.Project, State: h, Start: sp.Start, End: sp.End, Detail: spanDetail(sp), Over: over,
+				Ongoing: latest && !over && state[p.Project] == h && now.Sub(sp.End) < ongoingWithin})
+			latest = false
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Start.After(out[j].Start) })
 	for i := range out {
-		out[i].Group = i
+		out[i].Group = i + 1
 		if i > 0 && out[i].Project != out[i-1].Project && out[i-1].Start.Sub(out[i].Start) <= groupWithin {
 			out[i].Group = out[i-1].Group
 		}
@@ -275,7 +283,11 @@ func BuildIncidents(now time.Time, st *source.SonarStatus, spans *source.SonarSt
 			"Incidents that began together are shown together: a shared cause is likely, such as Sonar's own connection, but not proven.",
 		}}
 	if spans != nil {
-		inc.Incidents = incidentsFrom(spans, st, now)
+		var current *source.SonarStatus
+		if len(states) == 0 || states[0].State == source.OK {
+			current = st
+		}
+		inc.Incidents = incidentsFrom(spans, current, now)
 	}
 	if st == nil {
 		return inc
@@ -293,7 +305,7 @@ func BuildIncidents(now time.Time, st *source.SonarStatus, spans *source.SonarSt
 				state = Down
 			}
 			inc.Days = append(inc.Days, IncidentDay{Project: p.Project, Date: d.Date, State: state, DownMinutes: d.DownMinutes,
-				DegradedMinutes: d.DegradedMinutes, ObservedMinutes: d.ObservedMinutes, CoveragePct: d.CoveragePct, UptimePct: d.UptimePct})
+				DegradedMinutes: d.DegradedMinutes, CoveragePct: d.CoveragePct, UptimePct: d.UptimePct})
 		}
 	}
 	sort.SliceStable(inc.Days, func(i, j int) bool {
