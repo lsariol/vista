@@ -269,9 +269,9 @@ window.Vista = (() => {
   let onBuild = () => {};
   // watchBuild is told the server's build with every answer.
   const watchBuild = (fn) => { onBuild = fn; };
-  // api reads Vista's JSON API, throwing its error message on failure.
-  // Vista answers within 30 seconds: past PATIENCE an answer is lost, and waiting on would stop the page from refreshing.
+  // PATIENCE is when an answer counts as lost: Vista answers within 30 seconds.
   const PATIENCE = 45e3;
+  // api reads Vista's JSON API, throwing its error message on failure.
   async function api(path, { signal } = {}) {
     const late = AbortSignal.timeout(PATIENCE);
     let res;
@@ -547,9 +547,7 @@ window.Vista = (() => {
     return (a >>> 0).toString(36) + (b >>> 0).toString(36);
   }
 
-  // chart draws series over time as lines, or as stacked columns with kind 'columns'.
-  // series are {name, color, points: [{t, v, min, max}], dash, band}; a null v is a gap. unit is the buckets' own: time, day or month (both UTC).
-  // bucket is a column's or point's length; marks are moments, shades spans; pick(from, to) opens a window the viewer selects.
+  // chart draws series of points {t, v} over time as lines or stacked columns, with marks for moments and shades for spans; a null v is a gap.
   function chart(id, opts) {
     const { series, height = 180, label, kind = 'line', unit = 'time', scale = 'count', bucket = 0, marks = [], shades = [], pick, pickText, max } = opts;
     const points = series.flatMap((x) => x.points);
@@ -697,8 +695,7 @@ window.Vista = (() => {
 
   // ---------- Pages ----------
   const routes = [];
-  // page adds a page at a path such as 'projects/:name'. ranges are what it can answer, custom allows chosen dates, every is its refresh in seconds,
-  // and render reads its data and returns {title, sub, crumbs, tools, body, at}, or shows parts early with ctx.show.
+  // page adds a page at a path such as 'projects/:name', with its time ranges, its refresh in seconds and a render that reads and returns its parts.
   const page = (path, def) => routes.push({ path, parts: path.split('/'), every: 15, ...def });
 
   return { $, h, s, add, put, icon, mark, status, projectStatus, LABEL, TONE, isNum, date, plural, fmtCount, fmtPct, fmtMs, fmtUptime, fmtBytes, fmtRate, fmtBits, fmtSpan, fmtTime, fmtFull, fmtDay,
