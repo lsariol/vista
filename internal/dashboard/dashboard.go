@@ -3,6 +3,7 @@ package dashboard
 
 import (
 	"fmt"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -68,6 +69,9 @@ type Project struct {
 	LastDeploy     *Deploy           `json:"last_deploy"`
 	Lighthouse     *DeployState      `json:"lighthouse"` // nil when Lighthouse can't be read or doesn't know it
 
+	Services []ProjectService `json:"services"` // nil when Sonar's detail can't be read
+	Tide     *TideIdentity    `json:"tide"`     // nil when Tide can't be read or doesn't list it
+
 	// Sonar's and Blackbox's detail; nil or empty when they can't be read.
 	StateSince      *time.Time             `json:"state_since"`
 	StateSinceExact bool                   `json:"state_since_exact"`
@@ -76,6 +80,26 @@ type Project struct {
 	Databases       []source.DatabaseNow   `json:"databases"`
 	Traffic         []TrafficHost          `json:"traffic"` // its hosts, from Tide
 	Errors          *source.ErrorTotal     `json:"errors"`
+}
+
+// ProjectService is one compose service, with the hostnames and analytics policy its labels give.
+type ProjectService struct {
+	Service   string   `json:"service"`
+	State     Health   `json:"state"`
+	Counted   bool     `json:"counted"` // false for one-off jobs
+	PublicURL *string  `json:"public_url"`
+	Hosts     []string `json:"hosts"`
+	Analytics *string  `json:"analytics"` // audience or operational-only; nil when its label is invalid
+}
+
+// buildServices is a project's services from Sonar's detail.
+func buildServices(p source.MonitorProject) []ProjectService {
+	out := make([]ProjectService, 0, len(p.Services))
+	for _, s := range p.Services {
+		out = append(out, ProjectService{Service: s.Service, State: fromSonar(s.State), Counted: s.Counted, PublicURL: s.PublicURL,
+			Hosts: serviceHosts(s), Analytics: s.Analytics})
+	}
+	return out
 }
 
 // Container is one container, as Sonar reports it.
@@ -272,10 +296,10 @@ type Overview struct {
 	Host           Host                   `json:"host"`
 	Totals         Totals                 `json:"totals"`
 	Projects       []Project              `json:"projects"`
-	Attention      []Attention            `json:"attention"`
+	Attention      []Attention            `json:"attention"` // what needs a look now
+	Recovered      []Attention            `json:"recovered"` // the last 24 hours' failures that are over, newest first
 	Infrastructure []Infra                `json:"infrastructure"`
 	Logs           *LogsSummary           `json:"logs"`
-	RecentErrors   []source.LogRecord     `json:"recent_errors"` // nil when Blackbox can't be read
 
 	Containers []Container            `json:"containers"` // nil when Sonar's detail can't be read
 	Databases  *source.DatabaseServer `json:"databases"`
@@ -311,10 +335,9 @@ type Inputs struct {
 	DeploysKnown bool
 	DayDeploys   []source.LighthouseDeployment // the last 24 hours
 	DayKnown     bool
+	DayStates    *source.SonarStates // the last 24 hours, for what already recovered
 	Lighthouse   []source.LighthouseProject
 	LHKnown      bool
-	RecentErrors []source.LogRecord
-	ErrorsKnown  bool
 	Gaps24h      []source.LogGap
 	GapsKnown    bool
 	Blackbox     *source.BlackboxStatus
@@ -368,7 +391,8 @@ func BuildOverview(in Inputs) Overview {
 			names = append(names, p.Project)
 		}
 	}
-	o.Traffic = buildTraffic(source.HostsRange(in.Range), in.Traffic, names)
+	o.Traffic = buildTraffic(source.HostsRange(in.Range), in.Traffic, names, hostLabels(in.Projects))
+	tide := tideIdentities(in.Traffic, names)
 	if in.Status != nil {
 		for _, p := range in.Status.Projects {
 			d, hasDetail := detail[p.Project]
@@ -395,8 +419,15 @@ func BuildOverview(in Inputs) Overview {
 			}
 			if hasDetail {
 				row.StateSince, row.StateSinceExact, row.Checks = d.StateSince, d.StateSinceExact, d.Checks
+				row.Services = buildServices(d)
+				if !sonarCurrent {
+					for i := range row.Services {
+						row.Services[i].State = Unknown
+					}
+				}
 			}
 			addDetail(&row, in)
+			row.Tide = tide[p.Project]
 			row.Traffic = projectTraffic(o.Traffic, p.Project)
 			o.Projects = append(o.Projects, row)
 		}
@@ -444,12 +475,6 @@ func BuildOverview(in Inputs) Overview {
 	for k, v := range in.Stale {
 		o.Stale[k] = v
 	}
-	if in.ErrorsKnown {
-		o.RecentErrors = in.RecentErrors
-		if o.RecentErrors == nil {
-			o.RecentErrors = []source.LogRecord{}
-		}
-	}
 	if in.Blackbox != nil {
 		b := in.Blackbox
 		o.Logs = &LogsSummary{StoredBytes: b.StoredBytes, MaxBytes: b.MaxBytes, Oldest: b.Oldest, LagSeconds: b.LagSeconds,
@@ -458,6 +483,7 @@ func BuildOverview(in Inputs) Overview {
 	o.Spark = buildSpark(in)
 	o.Sources = sourceViews(in)
 	o.Attention = buildAttention(in, o)
+	o.Recovered = buildRecovered(in)
 	return o
 }
 
@@ -476,7 +502,7 @@ func sourceViews(in Inputs) []SourceView {
 	var sonar, blackbox, tide []Attention
 	sonarKnown := in.Status != nil && in.StatusState.State == source.OK
 	if sonarKnown && !in.Status.Fresh {
-		sonar = append(sonar, Attention{Level: "unknown", Title: "Sonar's measurements are out of date", Detail: "Every live state is unknown until its agent reports again.", Source: "Sonar", Link: "#/spark"})
+		sonar = append(sonar, Attention{Level: "unknown", Title: "Sonar's measurements are out of date", Detail: "Every live state is unknown until its agent reports again.", Source: "Sonar", Link: "#/infrastructure"})
 	}
 	if in.Conditions != nil && in.CondCurrent {
 		sonarKnown = true
@@ -487,7 +513,7 @@ func sourceViews(in Inputs) []SourceView {
 				}
 			}
 			for _, a := range in.Conditions.Attention {
-				sonar = append(sonar, Attention{Level: "info", Title: "Sonar: " + a, Source: "Sonar", Link: "#/spark"})
+				sonar = append(sonar, Attention{Level: "info", Title: "Sonar: " + a, Source: "Sonar", Link: "#/infrastructure"})
 			}
 		}
 	}
@@ -531,9 +557,9 @@ func sourceViews(in Inputs) []SourceView {
 // tideAttention is one line of Tide's attention list; a "sonar: " line is a label Tide couldn't use, like Sonar's own configuration warnings.
 func tideAttention(line string) Attention {
 	if w, ok := strings.CutPrefix(line, "sonar: "); ok {
-		return Attention{Level: "info", Title: "Tide, project metadata from Sonar: " + w, Source: "Tide", Link: "#/analytics/collection"}
+		return Attention{Level: "info", Title: "Tide, project metadata from Sonar: " + w, Source: "Tide", Link: "#/sources"}
 	}
-	return Attention{Level: "warn", Title: "Tide: " + line, Source: "Tide", Link: "#/analytics/collection"}
+	return Attention{Level: "warn", Title: "Tide: " + line, Source: "Tide", Link: "#/sources"}
 }
 
 // conditionAttention is one of Sonar's conditions on the attention list.
@@ -543,7 +569,7 @@ func conditionAttention(c source.Condition) Attention {
 	if c.Level == "critical" {
 		level = "down"
 	}
-	return Attention{Level: level, Title: c.Message, Source: "Sonar", At: &since, Link: "#/spark"}
+	return Attention{Level: level, Title: c.Message, Source: "Sonar", At: &since, Link: "#/infrastructure"}
 }
 
 // monitoring names how Sonar judges a project: an outside check or its containers.
@@ -755,13 +781,20 @@ func buildAttention(in Inputs, o Overview) []Attention {
 				Detail: "Sonar has no current measurement for it.", Source: "Sonar", Link: link})
 		}
 	}
-	for _, d := range pickDeploys(in.DayDeploys, in.DayKnown, in.Day) {
-		if d.Outcome == "ok" {
-			continue
+	failing := map[string]bool{}
+	for _, r := range deployRuns(pickDeploys(in.DayDeploys, in.DayKnown, in.Day)) {
+		if r.fixed != nil {
+			continue // a later deploy worked: listed as recovered
 		}
-		at := d.Started
-		add(Attention{Level: "warn", Project: d.Project, Title: fmt.Sprintf("Deploy of %s %s", d.Project, d.Outcome),
-			Detail: deployDetail(d), Source: d.Source, At: &at, Link: "#/activity?project=" + d.Project})
+		last := r.failed[len(r.failed)-1]
+		failing[last.Project] = true
+		at := last.Started
+		title := fmt.Sprintf("Deploy of %s %s", last.Project, last.Outcome)
+		if n := len(r.failed); n > 1 {
+			title += fmt.Sprintf(", the last of %d in a row", n)
+		}
+		add(Attention{Level: "warn", Project: last.Project, Title: title, Detail: deployDetail(last), Source: last.Source, At: &at,
+			Link: failedDeploys(last.Project)})
 	}
 	if in.LHKnown {
 		for _, p := range in.Lighthouse {
@@ -776,6 +809,9 @@ func buildAttention(in Inputs, o Overview) []Attention {
 			case "broken":
 				a.Level, a.Title = "warn", "Lighthouse reports "+p.Key()+" as broken"
 			case "failing":
+				if failing[p.Key()] {
+					continue // its failed deploy is already listed
+				}
 				a.Level, a.Title = "warn", "Lighthouse reports "+p.Key()+"'s deploys failing"
 			case "stopped":
 				a.Level, a.Title, a.At = "info", p.Key()+" is stopped in Lighthouse", nil
@@ -801,6 +837,64 @@ func buildAttention(in Inputs, o Overview) []Attention {
 	if out == nil {
 		out = []Attention{}
 	}
+	return out
+}
+
+// failedDeploys is the Activity page with a project's failed deploys of the last 24 hours.
+func failedDeploys(project string) string {
+	return "#/activity?kind=deploy_failed&project=" + url.QueryEscape(project) + "&range=24h"
+}
+
+// deployRun is a project's failed deploys in a row, with the successful one that ended them.
+type deployRun struct {
+	failed []Deploy
+	fixed  *Deploy // nil while no later deploy worked
+}
+
+// deployRuns groups failed deploys into runs, given deploys oldest first.
+func deployRuns(deploys []Deploy) []deployRun {
+	var out []deployRun
+	open := map[string]int{}
+	for _, d := range deploys {
+		i, running := open[d.Project]
+		switch {
+		case d.Outcome != "ok" && running:
+			out[i].failed = append(out[i].failed, d)
+		case d.Outcome != "ok":
+			open[d.Project] = len(out)
+			out = append(out, deployRun{failed: []Deploy{d}})
+		case running:
+			out[i].fixed = &d
+			delete(open, d.Project)
+		}
+	}
+	return out
+}
+
+// buildRecovered lists the last 24 hours' failed deploys that a later one fixed and the incidents that ended, newest first.
+func buildRecovered(in Inputs) []Attention {
+	out := []Attention{}
+	for _, r := range deployRuns(pickDeploys(in.DayDeploys, in.DayKnown, in.Day)) {
+		if r.fixed == nil {
+			continue
+		}
+		at := r.fixed.Started
+		title := plural(len(r.failed), "failed deploy", "failed deploys") + " of " + r.fixed.Project + ", then deployed"
+		if r.fixed.To != nil {
+			title += " " + *r.fixed.To
+		}
+		out = append(out, Attention{Level: "info", Project: r.fixed.Project, Title: title, Detail: deployDetail(r.failed[len(r.failed)-1]),
+			Source: r.fixed.Source, At: &at, Link: failedDeploys(r.fixed.Project)})
+	}
+	for _, i := range incidentsFrom(in.DayStates, in.Status, in.Now) {
+		if i.Ongoing {
+			continue
+		}
+		at := i.End
+		out = append(out, Attention{Level: "info", Project: i.Project, Title: fmt.Sprintf("%s was %s for %s", i.Project, i.State, minutes(int(i.End.Sub(i.Start).Minutes()))),
+			Detail: i.Detail, Source: "Sonar", At: &at, Link: "#/incidents?project=" + url.QueryEscape(i.Project)})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At.After(*out[j].At) })
 	return out
 }
 

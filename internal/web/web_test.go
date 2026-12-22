@@ -260,9 +260,8 @@ func TestOverviewWithSources(t *testing.T) {
 			}
 			Network []struct{ Interface string }
 		}
-		RecentErrors []struct{ ID int64 } `json:"recent_errors"`
-		Attention    []struct{ Title string }
-		Containers   []struct {
+		Attention  []struct{ Title string }
+		Containers []struct {
 			Project, Service, Name string
 			RestartCount           int `json:"restart_count"`
 		}
@@ -278,9 +277,6 @@ func TestOverviewWithSources(t *testing.T) {
 	}
 	if len(o.Projects) != 1 || o.Projects[0].State != "healthy" {
 		t.Errorf("projects = %+v", o.Projects)
-	}
-	if len(o.RecentErrors) != 1 || o.RecentErrors[0].ID != 5 {
-		t.Errorf("recent errors = %+v", o.RecentErrors)
 	}
 	if o.Host.CPU == nil || o.Host.CPU.Pct != 10 {
 		t.Errorf("cpu = %+v", o.Host.CPU)

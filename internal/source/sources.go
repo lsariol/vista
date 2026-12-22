@@ -22,7 +22,6 @@ type Set struct {
 	States         map[string]*Cached[SonarStates] // by range
 	BlackboxStatus *Cached[BlackboxStatus]
 	LogSources     *Cached[[]LogSource]
-	RecentErrors   *Cached[[]LogRecord]            // the newest error lines, last 24 hours
 	Gaps           map[string]*Cached[[]LogGap]    // by range
 	ErrorCounts    map[string]*Cached[ErrorCounts] // by range
 	ErrorGroups    map[string]*Cached[ErrorGroups] // by range
@@ -84,7 +83,6 @@ func NewSet(cfg config.Config, log *slog.Logger) *Set {
 	bbMissing := "Set VISTA_BLACKBOX_URL and VISTA_BLACKBOX_TOKEN (Cove key " + BlackboxTokenKey + ")."
 	s.BlackboxStatus = NewCached("blackbox", "Blackbox", 15*time.Second, fetchOrNil(s.blackbox, blackboxStatus), bbMissing, log)
 	s.LogSources = NewCached("blackbox", "Blackbox", time.Minute, fetchOrNil(s.blackbox, blackboxSources), bbMissing, log)
-	s.RecentErrors = NewCached("blackbox", "Blackbox", 30*time.Second, fetchOrNil(s.blackbox, blackboxRecentErrors), bbMissing, log)
 	for _, r := range Ranges {
 		d, _ := RangeDuration(r)
 		var gaps func(context.Context) ([]LogGap, error)

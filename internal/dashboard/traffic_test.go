@@ -30,7 +30,7 @@ func hostsFixture(t *testing.T) *source.TideEnvelope[source.TideHosts] {
 
 // TestTrafficNamesHostsByVistaProjects matches Tide's projects to Vista's by ID or alias, and keeps unattributed hosts.
 func TestTrafficNamesHostsByVistaProjects(t *testing.T) {
-	tr := buildTraffic("24h", hostsFixture(t), []string{"example-web", "personal-site", "other"})
+	tr := buildTraffic("24h", hostsFixture(t), []string{"example-web", "personal-site", "other"}, nil)
 	by := map[string]TrafficHost{}
 	for _, h := range tr.Hosts {
 		by[h.Host] = h
@@ -61,7 +61,7 @@ func TestTrafficKeepsOperationalHosts(t *testing.T) {
 	env.Data.Hosts = append(env.Data.Hosts, source.TideHostTraffic{Host: "vista.example.com", Project: ptr("vista"), Analytics: ptr("operational-only"),
 		Edge: &source.TideHostEdge{Requests: 40, Excluded: 40}})
 	env.Data.Projects = append(env.Data.Projects, source.TideHostProject{ID: "vista", Name: "vista", Aliases: []string{}, Hosts: []string{"vista.example.com"}})
-	tr := buildTraffic("24h", env, []string{"vista"})
+	tr := buildTraffic("24h", env, []string{"vista"}, nil)
 	h := tr.Hosts[len(tr.Hosts)-1]
 	if h.Project == nil || *h.Project != "vista" || h.Analytics == nil || *h.Analytics != "operational-only" {
 		t.Errorf("operational host: %+v", h)
@@ -70,7 +70,7 @@ func TestTrafficKeepsOperationalHosts(t *testing.T) {
 
 // TestTrafficTrendTellsZeroFromUnknown fills the buckets Tide leaves out: zero where covered, nil where not.
 func TestTrafficTrendTellsZeroFromUnknown(t *testing.T) {
-	tr := buildTraffic("24h", hostsFixture(t), nil)
+	tr := buildTraffic("24h", hostsFixture(t), nil, nil)
 	by := map[string]TrafficHost{}
 	for _, h := range tr.Hosts {
 		by[h.Host] = h
@@ -125,5 +125,40 @@ func TestHostsQueryAsksWholeBuckets(t *testing.T) {
 		if got != want {
 			t.Errorf("%s: %v, want %v", r, got, want)
 		}
+	}
+}
+
+// TestTrafficOfSharedTideProject gives each host of a Tide project that covers two Vista projects to the one whose labels list it.
+func TestTrafficOfSharedTideProject(t *testing.T) {
+	env := &source.TideEnvelope[source.TideHosts]{Data: source.TideHosts{
+		Projects: []source.TideHostProject{{ID: "rill", Name: "Rill", Aliases: []string{"rill-auth", "rill-web"}}},
+		Hosts:    []source.TideHostTraffic{{Host: "rill.test", Project: ptr("rill")}, {Host: "auth.rill.test", Project: ptr("rill")}, {Host: "old.rill.test", Project: ptr("rill")}},
+	}}
+	sonar := &source.SonarProjects{Projects: []source.MonitorProject{
+		{Project: "rill-web", Services: []source.MonitorService{{Service: "web", PublicURL: ptr("https://rill.test"), HostAliases: []string{"WWW.rill.test"}}}},
+		{Project: "rill-auth", Services: []source.MonitorService{{Service: "auth", PublicURL: ptr("https://auth.rill.test/")}}},
+	}}
+	names := []string{"rill-web", "rill-auth", "lys"}
+	tr := buildTraffic("24h", env, names, hostLabels(sonar))
+	for i, want := range []string{"rill-web", "rill-auth"} {
+		if h := tr.Hosts[i]; h.Project == nil || *h.Project != want || h.Projects != nil {
+			t.Errorf("%s belongs to %s: %+v", h.Host, want, h)
+		}
+	}
+	if h := tr.Hosts[2]; h.Project != nil || len(h.Projects) != 2 {
+		t.Errorf("a host no label lists stays shared, never guessed: %+v", h)
+	}
+	if got := len(projectTraffic(tr, "rill-web")); got != 2 {
+		t.Errorf("rill-web has %d hosts, want its own and the shared one", got)
+	}
+	id := tideIdentities(env, names)
+	if x := id["rill-auth"]; x == nil || x.ID != "rill" || len(x.SharedWith) != 1 || x.SharedWith[0] != "rill-web" {
+		t.Errorf("rill-auth in Tide = %+v", x)
+	}
+	if id["lys"] != nil {
+		t.Errorf("Tide doesn't list lys: %+v", id["lys"])
+	}
+	if got := serviceHosts(sonar.Projects[0].Services[0]); len(got) != 2 || got[1] != "www.rill.test" {
+		t.Errorf("hosts = %v", got)
 	}
 }

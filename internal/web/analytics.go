@@ -164,11 +164,11 @@ func (s *Server) tideError(w http.ResponseWriter, r *http.Request, rt tideRoute,
 			w.Header().Set("Retry-After", "5")
 			s.writeCoded(w, r, http.StatusServiceUnavailable, te.Code, te.Message)
 		default:
-			s.log.Warn("source call failed", "component", "http", "call", "analytics/"+rt.path, "status", te.Status, "err", err)
+			s.logFailed(r, "analytics/"+rt.path, err, "status", te.Status)
 			s.writeCoded(w, r, http.StatusBadGateway, te.Code, te.Message)
 		}
 	default:
-		s.log.Warn("source call failed", "component", "http", "call", "analytics/"+rt.path, "err", err)
+		s.logFailed(r, "analytics/"+rt.path, err)
 		s.writeCoded(w, r, http.StatusBadGateway, "unavailable", err.Error())
 	}
 }

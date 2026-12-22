@@ -205,11 +205,6 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			note("", st)
 		},
 		func() {
-			v, have, st := s.src.RecentErrors.Get(ctx)
-			in.RecentErrors, in.ErrorsKnown = v, have
-			note("recent_errors", st)
-		},
-		func() {
 			v, have, st := s.src.Gaps["24h"].Get(ctx)
 			in.Gaps24h, in.GapsKnown = v, have && st.State == source.OK
 			note("logs", st)
@@ -235,6 +230,13 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			v, have, st := s.src.Deployments["24h"].Get(ctx)
 			in.DayDeploys, in.DayKnown = v, have
 			note("deploys", st)
+		},
+		func() {
+			v, have, st := s.src.States["24h"].Get(ctx)
+			if have {
+				in.DayStates = &v
+			}
+			note("recovered", st)
 		},
 		func() {
 			v, have, st := s.src.SonarProjects.Get(ctx)
@@ -322,7 +324,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	in := dashboard.ActivityInputs{Now: s.now(), Range: rng}
-	var states [5]source.Status
+	var states [6]source.Status
 	parallel(
 		func() {
 			v, have, st := s.src.SonarHost[rng].Get(ctx)
@@ -354,6 +356,13 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 				in.ErrorCounts = &v
 			}
 			states[4] = st
+		},
+		func() {
+			v, have, st := s.src.SonarProjects.Get(ctx)
+			if have {
+				in.Projects = &v
+			}
+			states[5] = st
 		},
 	)
 	in.SourceStates = states[:]
@@ -634,9 +643,18 @@ func (s *Server) sourceError(w http.ResponseWriter, r *http.Request, what string
 		}
 		s.writeError(w, r, http.StatusNotFound, msg)
 	default:
-		s.log.Warn("source call failed", "component", "http", "call", what, "err", err)
+		s.logFailed(r, what, err)
 		s.writeError(w, r, http.StatusBadGateway, err.Error())
 	}
+}
+
+// logFailed notes a failed source call; one the browser gave up on, by leaving the page, isn't a failure.
+func (s *Server) logFailed(r *http.Request, what string, err error, fields ...any) {
+	level := slog.LevelWarn
+	if r.Context().Err() != nil {
+		level = slog.LevelDebug
+	}
+	s.log.Log(r.Context(), level, "source call failed", append([]any{"component", "http", "call", what, "err", err}, fields...)...)
 }
 
 // parallel runs fns at once and waits for all of them.

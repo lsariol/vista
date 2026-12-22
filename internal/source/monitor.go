@@ -29,12 +29,15 @@ type MonitorProject struct {
 
 // MonitorService is one compose service.
 type MonitorService struct {
-	Service    string           `json:"service"`
-	State      string           `json:"state"`
-	Counted    bool             `json:"counted"` // false for one-off jobs
-	Update     *ServiceUpdate   `json:"update"`  // a deploy in progress
-	Usage      Usage            `json:"usage"`
-	Containers []ContainerState `json:"containers"`
+	Service     string           `json:"service"`
+	State       string           `json:"state"`
+	Counted     bool             `json:"counted"`      // false for one-off jobs
+	PublicURL   *string          `json:"public_url"`   // from its label; nil without one
+	HostAliases []string         `json:"host_aliases"` // its other hostnames
+	Analytics   *string          `json:"analytics"`    // audience or operational-only; nil when the label is invalid
+	Update      *ServiceUpdate   `json:"update"`       // a deploy in progress
+	Usage       Usage            `json:"usage"`
+	Containers  []ContainerState `json:"containers"`
 }
 
 // ServiceUpdate is a deploy Sonar sees in progress.
