@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -376,20 +377,27 @@ func TestAnalyticsEscapesMarkup(t *testing.T) {
 	}
 }
 
-// TestAnalyticsScriptKeepsDataAsText checks the Analytics page puts data on the page only as text, and keeps no data.
-func TestAnalyticsScriptKeepsDataAsText(t *testing.T) {
-	b, err := static.ReadFile("static/analytics.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	js := string(b)
-	for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "console.", "localStorage", "sessionStorage", "indexedDB", "postMessage", "fetch("} {
-		if strings.Contains(js, bad) {
-			t.Errorf("analytics.js uses %s", bad)
+// TestScriptsKeepDataAsText checks the scripts put data on the page only as text, and store none of it.
+func TestScriptsKeepDataAsText(t *testing.T) {
+	stored := map[string]bool{}
+	for _, name := range []string{"ui.js", "app.js", "pages.js", "analytics.js"} {
+		b, err := static.ReadFile("static/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		js := string(b)
+		for _, bad := range []string{"innerHTML", "outerHTML =", "insertAdjacentHTML", "document.write", "eval(", "new Function", "console.", "indexedDB", "postMessage"} {
+			if strings.Contains(js, bad) {
+				t.Errorf("%s uses %s", name, bad)
+			}
+		}
+		for _, m := range regexp.MustCompile(`(?:store\.set|sessionStorage\.setItem)\(([^,]+),`).FindAllStringSubmatch(js, -1) {
+			stored[m[1]] = true
 		}
 	}
-	// The one thing it remembers is the chosen range preset.
-	if sets := regexp.MustCompile(`store\.set\(([^,]+),`).FindAllStringSubmatch(js, -1); len(sets) != 1 || sets[0][1] != "'vista.analytics.range'" {
-		t.Errorf("analytics.js stores %v; want only the range preset", sets)
+	// Two choices, where each page was scrolled to, and the build it last reloaded for.
+	want := map[string]bool{"'vista.range'": true, "'vista.nav.analytics'": true, "'vista.scrolls'": true, "'vista.reloadedFor'": true}
+	if !reflect.DeepEqual(stored, want) {
+		t.Errorf("the scripts store %v; want %v", stored, want)
 	}
 }
