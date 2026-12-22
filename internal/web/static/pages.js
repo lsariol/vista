@@ -447,6 +447,9 @@
     const name = params.get('project') || '', kind = params.get('kind') || '';
     const mine = x.events.filter((e) => !name || e.project === name), rows = mine.filter((e) => !kind || e.kind === kind || (kind === 'deploy' && e.kind === 'deploy_failed'));
     const count = (k) => mine.filter((e) => e.kind === k).length, errs = errorTotals(x.errors, name);
+    // tally counts a kind of event, unknown rather than zero when none of its sources can be read.
+    const gone = (id) => x.sources.some((y) => y.id === id && (y.state === 'unavailable' || y.state === 'not_connected'));
+    const tally = (n, ...ids) => (!n && ids.every(gone) ? unknown(ids.length > 1 ? 'Neither Lighthouse nor Sonar can be read, so this is unknown' : NOT_READ[ids[0]]) : fmtCount(n)), failures = count('deploy_failed'), deploys = count('deploy') + failures;
     // Events under a heading for each local day, newest first.
     const days = [];
     for (const e of rows.slice(0, state.shown.activity || 120)) { const day = new Date(e.at).toDateString(); if (!days.length || days[days.length - 1].day !== day) days.push({ day, events: [] }); days[days.length - 1].events.push(e); }
@@ -454,7 +457,7 @@
     return { title: 'Activity', sub: 'Deploys, health changes and log gaps, in the order they happened', at: x.generated_at,
       tools: select('Project', [['', 'Every project'], ...x.projects.map((p) => [p, p])], name, (v) => go({ project: v })), body: [
         ...sourceNotices(x.sources),
-        figures(figure('Deploys', fmtCount(count('deploy') + count('deploy_failed')), count('deploy_failed') ? h('span', { class: 'bad-text' }, `${count('deploy_failed')} failed`) : 'none failed'), figure('Health changes', fmtCount(count('state')), 'down or degraded', href('incidents', { project: name })), figure('Log gaps', fmtCount(count('log_gap')), 'lines may be missing'),
+        figures(figure('Deploys', tally(deploys, 'lighthouse', 'sonar'), failures ? h('span', { class: 'bad-text' }, `${failures} failed`) : deploys ? 'none failed' : ''), figure('Health changes', tally(count('state'), 'sonar'), 'down or degraded', href('incidents', { project: name })), figure('Log gaps', tally(count('log_gap'), 'blackbox'), 'lines may be missing'),
           figure('Error lines', errs ? errorTone(errs.error, fmtCount(errs.error)) : unknown(NOT_READ.blackbox), errs ? plural(errs.warn, 'warning') : '', errs ? logsHref({ project: name, level: 'error' }) : null)),
         x.errors && range.key !== '1h' ? section('Errors and warnings', { key: 'errors', sub: `per ${x.errors.bucket}${name ? `, ${name}` : ''}`, stale: staleSources(x.sources) }, errorChart('activity-errors', x.errors, range, name, { height: 110 })) : null,
         section('Timeline', { key: 'timeline', sub: `${plural(rows.length, 'event')}, newest first` }, h('div', { class: 'filters' }, choice('Kind', [['', 'All'], ['deploy', 'Deploys'], ['deploy_failed', 'Failed deploys'], ['state', 'Health'], ['log_gap', 'Log gaps']], kind, (v) => go({ kind: v }))),
@@ -599,7 +602,7 @@
       const seen = o.projects.filter((p) => p.uptime_30d.coverage_pct < 95).sort((x, y) => x.uptime_30d.coverage_pct - y.uptime_30d.coverage_pct);
       const lh = o.projects.filter((p) => p.lighthouse), src = (id) => o.sources.find((x) => x.id === id) || { state: 'not_connected', name: cap(id) };
       return { title: 'Data quality', sub: 'Whether the sources answer, how fresh and complete their data is, and what Vista can\'t know', at: o.generated_at, body: [
-        h('div', { class: `verdict small ${V.TONE[tone]}`, 'data-key': 'verdict' }, mark(tone, 16), h('div', null, h('p', { class: 'verdict-said', role: 'status' }, bad.length ? `${bad.map((x) => x.name).join(' and ')} ${bad.length === 1 ? 'isn\'t' : 'aren\'t'} answering` : told.length ? 'Every source answers, but some report problems' : 'Every source answers, and none reports a problem'),
+        h('div', { class: `verdict small ${V.TONE[tone]}`, 'data-key': 'verdict' }, mark(tone, 16), h('div', null, h('p', { class: 'verdict-said', role: 'status' }, bad.length ? `${bad.map((x) => x.name).join(' and ')} ${bad.length === 1 ? 'isn\'t' : 'aren\'t'} answering` : `Every ${connected.length < o.sources.length ? 'connected ' : ''}source answers, ${told.length ? 'but some report problems' : 'and none reports a problem'}`),
           h('p', { class: 'verdict-facts' }, h('span', null, bad.length ? 'Last answers are shown with their age, and live states as unknown, never as healthy' : `${connected.length} of ${o.sources.length} sources connected`)))),
         V.jumps([['all', 'Sources'], ['sonar', 'Sonar'], ['blackbox', 'Blackbox'], lh.length ? ['lighthouse', 'Lighthouse'] : null, ['tide', 'Tide'], ['unattributed', 'Unattributed']]),
         section('Sources', { key: 'all' }, table('sources', [{ key: 'name', label: 'Source', cell: (x) => [a(href('sources', { section: x.id }), x.name), h('div', { class: 'under' }, versions[x.id] ? `version ${versions[x.id]}` : 'version not reported')] }, { key: 'state', label: 'Connection', tip: 'Whether Vista can read it', cell: (x) => [status(x.state), x.detail && x.state !== 'ok' ? h('div', { class: 'under' }, x.detail) : null] },

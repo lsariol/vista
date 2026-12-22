@@ -28,6 +28,7 @@ A new design and a new structure. Pages are organized by what you want to find o
 - A failed deploy needs attention only until a later one succeeds; after that it's listed as recovered. Failures in a row are one entry, not one each.
 - Trouble counts as recovered only once Sonar reported the project operational again. A project that went from degraded to down, or that Sonar lost sight of, isn't listed as recovered.
 - Incidents says which projects' current state is unknown instead of that none is down.
+- Activity shows its counts of deploys, health changes and log gaps as unknown, not zero, when the sources that know can't be read.
 - A request that's never answered no longer stops a page from refreshing: Vista gives up on it after 45 seconds and tries again.
 - Analytics › Overview shows the visitors, sessions and page views of a project without client information as unknown, not zero.
 - A site is attributed to a project by the labels of the project's own services. When Tide counts several projects as one and no label says which owns a site, all of them are named instead of the first.
